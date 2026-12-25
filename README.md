@@ -57,3 +57,5 @@ Windows'ta `python3` yerine `py -3`. Ayrıntı: [AGENTS.md](AGENTS.md).
 Ayarların ve durumların `kisisel/` klasöründe durur ve `.gitignore` ile depoya girmez. Depoyu güncellemek onları silmez; yedeğini kendin al.
 
 Test: `python3 -m unittest test_panel`
+
+Lisans: [MIT](LICENSE)
