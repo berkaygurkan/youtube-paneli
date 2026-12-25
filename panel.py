@@ -7,6 +7,7 @@ klasörlerini sadece okur; kendi yazdığı her şey kisisel/ klasöründedir.
   python3 panel.py                         paneli açar
   python3 panel.py liste [kanal]           durumları terminalde listeler
   python3 panel.py kanal <kimlik> --ad ..  kanal ekler
+  python3 panel.py bagla <kanal>           YouTube istatistikleri için yalnız okuma izni alır
   python3 panel.py beceri-kur              ajan becerisini kurar
   python3 panel.py render <kanal> <no> --makine ..   hangi makinede çizildiğini yazar
   python3 panel.py durum <kanal> <no> <aşama> [--not ..] [--youtube ..] [--tarih "2026-12-27 22:00"]
@@ -33,6 +34,8 @@ import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import youtube_api
+
 KOK = Path(__file__).resolve().parent
 ARAYUZ = KOK / "arayuz"
 KISISEL = Path(os.environ.get("PANEL_KISISEL") or KOK / "kisisel")
@@ -43,6 +46,7 @@ IZLENME = KISISEL / "izlenme.json"
 VARSAYILAN = KOK / "varsayilan-ayar.json"
 
 KILIT = threading.RLock()
+BAGLANTI = {}  # kanal -> süren ya da başarısız olan bağlama: {"bekliyor", "hata"}
 DOSYALAR = {}  # kimlik -> yol; sunucu yalnız taramada bulunan dosyaları verir
 KARE_SIRASI = threading.Semaphore(2)
 ATLA = {"node_modules", "__pycache__", "$RECYCLE.BIN"}
@@ -387,6 +391,46 @@ def akisi_tamamla(videolar, kanal_id, bagli):
     return sorted(videolar, key=lambda v: v["zaman"], reverse=True)
 
 
+def kanal_kimligi(adres, bilinen=None):
+    m = re.search(r"UC[\w-]{22}", adres)
+    if m or bilinen:
+        return m[0] if m else bilinen
+    h = re.search(r"@[\w.\-]+", adres)
+    if not h:
+        raise Hata("Kanal adresi @kullaniciadi veya UC ile başlayan kimlik olmalı.")
+    m = re.search(r'"externalId":"(UC[\w-]{22})"', indir("https://www.youtube.com/" + h[0]))
+    if not m:
+        raise Hata(f"{h[0]} kanalı bulunamadı.")
+    return m[1]
+
+
+def sayfadan_oku(kid, eski, elle):
+    """İzin verilmemiş kanal: herkese açık akış ve sayfalar."""
+    videolar = akis_coz(indir("https://www.youtube.com/feeds/videos.xml?channel_id=" + kid))
+    bagli = [video_kimligi(o.get("youtube")) for o in elle.values() if o.get("youtube")]
+    videolar = akisi_tamamla(videolar, kid, bagli)
+    sureler = {v["id"]: v.get("sure") for v in eski.get("videolar", [])}
+    for v in [v for v in videolar if not v.get("sure")][:12]:  # akış süreyi vermiyor
+        try:
+            v["sure"] = sureler.get(v["id"]) or (video_sayfasi(v["id"], kid) or {}).get("sure")
+        except (OSError, ValueError):
+            pass
+    return videolar
+
+
+def analitik_yenile(erisim, videolar, eski, sinir=20):
+    """Eğri ve izlenme süresini altı saatte bir yeniler. YouTube bunları birkaç gün geriden verir."""
+    sonuc = {v["id"]: eski[v["id"]] for v in videolar if v["id"] in eski}
+    sira = sorted((v for v in videolar if time.time() - sonuc.get(v["id"], {}).get("zaman", 0) > 21000),
+                  key=lambda v: sonuc.get(v["id"], {}).get("zaman", 0))
+    try:
+        for v in sira[:sinir]:
+            sonuc[v["id"]] = youtube_api.analitik_oku(erisim, v)
+    except youtube_api.ApiHatasi as e:
+        return sonuc, str(e)
+    return sonuc, ""
+
+
 def youtube_yenile(ayar):
     onceki = json_oku(ONBELLEK / "youtube.json", {})
     elle = json_oku(DURUM, {})
@@ -399,28 +443,23 @@ def youtube_yenile(ayar):
         if eski.get("adres") != adres:
             eski = {}
         try:
-            m = re.search(r"UC[\w-]{22}", adres)
-            kid = m[0] if m else eski.get("kanalId")
-            if not kid:
-                h = re.search(r"@[\w.\-]+", adres)
-                if not h:
-                    raise Hata("Kanal adresi @kullaniciadi veya UC ile başlayan kimlik olmalı.")
-                m = re.search(r'"externalId":"(UC[\w-]{22})"', indir("https://www.youtube.com/" + h[0]))
-                if not m:
-                    raise Hata(f"{h[0]} kanalı bulunamadı.")
-                kid = m[1]
-            videolar = akis_coz(indir("https://www.youtube.com/feeds/videos.xml?channel_id=" + kid))
-            bagli = [video_kimligi(o.get("youtube")) for o in elle.get(k["id"], {}).values() if o.get("youtube")]
-            videolar = akisi_tamamla(videolar, kid, bagli)
-            sureler = {v["id"]: v.get("sure") for v in eski.get("videolar", [])}
-            for v in [v for v in videolar if not v.get("sure")][:12]:  # akış süreyi vermiyor
+            kid = kanal_kimligi(adres, eski.get("kanalId"))
+            yeni = {"adres": adres, "kanalId": kid, "kaynak": "sayfa", "zaman": int(time.time()), "hata": "", "dustu": False}
+            if youtube_api.bagli(k["id"]):
                 try:
-                    v["sure"] = sureler.get(v["id"]) or (video_sayfasi(v["id"], kid) or {}).get("sure")
-                except (OSError, ValueError):
-                    pass
-            sonuc[k["id"]] = {"adres": adres, "kanalId": kid, "videolar": videolar, "zaman": int(time.time()), "hata": ""}
+                    erisim = youtube_api.oturum(k["id"])
+                    yeni["sayilar"], yeni["videolar"] = youtube_api.kanal_oku(erisim)
+                    yeni["analitik"], yeni["analitikHata"] = analitik_yenile(erisim, yeni["videolar"], eski.get("analitik", {}))
+                    yeni["kaynak"] = "api"
+                except youtube_api.ApiHatasi as e:
+                    if not e.dustu:
+                        raise
+                    yeni.update(dustu=True, analitik=eski.get("analitik", {}))
+            if yeni["kaynak"] == "sayfa":
+                yeni["videolar"] = sayfadan_oku(kid, eski, elle.get(k["id"], {}))
+            sonuc[k["id"]] = yeni
         except Exception as e:  # ağ yoksa son bilinen liste kalır
-            mesaj = str(e) if isinstance(e, Hata) else "YouTube'a ulaşılamadı; son bilinen liste gösteriliyor."
+            mesaj = str(e) if isinstance(e, (Hata, youtube_api.ApiHatasi)) else "YouTube'a ulaşılamadı; son bilinen liste gösteriliyor."
             sonuc[k["id"]] = {"adres": adres, "videolar": [], "zaman": 0, **eski, "hata": mesaj}
     with KILIT:
         json_yaz(ONBELLEK / "youtube.json", sonuc)
@@ -428,25 +467,95 @@ def youtube_yenile(ayar):
     return sonuc
 
 
+def baglamayi_baslat(kanal):
+    """Panel düğmesi: izin sayfasını açar, sonucu arka planda bekler."""
+    k = next((x for x in ayar_oku()["kanallar"] if x["id"] == kanal), None)
+    if not k or not k.get("youtube"):
+        raise Hata("Önce Ayarlar'da kanalın YouTube adresini yaz.")
+    if any(b.get("bekliyor") for b in BAGLANTI.values()):
+        raise Hata("Bir izin sayfası zaten açık; önce onu bitir.")
+    if not youtube_api.istemci_var():
+        raise Hata("Google istemci dosyası gerekli; README'deki YouTube istatistikleri bölümüne bak.")
+    BAGLANTI[kanal] = {"bekliyor": True}
+
+    def is_():
+        try:
+            kanal_bagla(k)
+            BAGLANTI.pop(kanal, None)
+        except Exception as e:
+            BAGLANTI[kanal] = {"hata": str(e) if isinstance(e, (Hata, youtube_api.ApiHatasi)) else "Bağlanamadı, yeniden dene."}
+    threading.Thread(target=is_, daemon=True).start()
+
+
+def kanal_bagla(k):
+    bilinen = json_oku(ONBELLEK / "youtube.json", {}).get(k["id"], {})
+    kid = kanal_kimligi(k["youtube"], bilinen.get("kanalId") if bilinen.get("adres") == k["youtube"].strip() else None)
+    youtube_api.bagla(k["id"], k["ad"], kid)
+    youtube_yenile(ayar_oku())
+
+
+# API ile sayfa aynı anda farklı sayı verebiliyor; iki kaynağın geçmişi karışmaz.
+def gecmis_adi(vid, kaynak):
+    return "api:" + vid if kaynak == "api" else vid
+
+
 def izlenme_kaydet(sonuc, simdi=None):
-    """İzlenmeyi saatte en çok bir kez not eder; YouTube geçmişi herkese açık vermiyor."""
+    """İzlenmeyi saatte en çok bir kez not eder; YouTube saatlik geçmiş vermiyor."""
     simdi = int(simdi or time.time())
     gecmis = json_oku(IZLENME, {})
-    for k in sonuc.values():
-        for v in k["videolar"] if not k["hata"] else []:
-            if v.get("izlenme") is None:
-                continue
-            g = gecmis.setdefault(v["id"], [])
-            if not g or simdi - g[-1][0] >= 3000:
-                g.append([simdi, v["izlenme"]])
+
+    def ekle(ad, *degerler):
+        g = gecmis.setdefault(ad, [])
+        if None not in degerler and (not g or simdi - g[-1][0] >= 3000):
+            g.append([simdi, *degerler])
+    for kid, k in sonuc.items():
+        if k["hata"]:
+            continue
+        for v in k["videolar"]:
+            if v.get("izlenme") is not None:
+                ekle(gecmis_adi(v["id"], k.get("kaynak")), v["izlenme"])
+        if k.get("sayilar"):
+            ekle("abone:" + kid, k["sayilar"]["abone"])
     json_yaz(IZLENME, gecmis)
 
 
-def izlenme_artisi(gecmis, simdi=None):
-    """Son 24 saatteki artış; 24 saatlik kayıt yoksa None."""
+def izlenme_artisi(gecmis, simdi=None, yayin=None):
+    """Son 24 saatteki artış; o zamana yakın kayıt yoksa None."""
     simdi = simdi or time.time()
-    eski = [n for t, n in gecmis if t <= simdi - 86400]
+    if not gecmis:
+        return None
+    if yayin and simdi - yayin < 86400:
+        return gecmis[-1][1]
+    eski = [n for t, n in gecmis if simdi - 129600 <= t <= simdi - 86400]
     return gecmis[-1][1] - eski[-1] if eski else None
+
+
+def yasinda(gecmis, yayin, saat):
+    """Yayından `saat` sonra kaç izlenme vardı; iki yandaki kayıtlar fazla uzaksa None."""
+    hedef = yayin + saat * 3600
+    once = [[yayin, 0]] + [x for x in gecmis if yayin < x[0] <= hedef]
+    sonra = [x for x in gecmis if x[0] > hedef]
+    if not sonra or sonra[0][0] - once[-1][0] > saat * 1800:
+        return None
+    (t0, n0), (t1, n1) = once[-1], sonra[0]
+    return round(n0 + (n1 - n0) * (hedef - t0) / (t1 - t0))
+
+
+def zaman_coz(s):
+    try:
+        z = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return z.timestamp()
+    except ValueError:
+        return None
+
+
+def yayin_kaydi(v, yt, izlenme):
+    g, z = izlenme.get(gecmis_adi(v["id"], yt.get("kaynak")), []), zaman_coz(v["zaman"])
+    if v.get("izlenme") is not None and yt.get("zaman", 0) > (g[-1][0] if g else 0):
+        g = g + [[yt["zaman"], v["izlenme"]]]  # kayıt saatte bir, son okuma daha yeni olabilir
+    a = yt.get("analitik", {}).get(v["id"]) or {}
+    return {**v, "artis": izlenme_artisi(g, yayin=z), "ilk24": z and yasinda(g, z, 24), "ilk7": z and yasinda(g, z, 168),
+            "analitik": a if a.get("izlenme") else None}  # işlenmemiş videoda YouTube boş ya da sıfır verir
 
 
 def youtube_kapagi(vid):
@@ -526,7 +635,7 @@ def kanal_tara(k, ayar, elle, yt, izlenme=None):
                 o["tarih"] = o["tarih"] or tarih
                 o["baslik"] = o["baslik"] or re.sub(r"^\d+\W*", "", sutun(satir, "konu", "bölüm", "video"))
 
-    yayin = {v["id"]: {**v, "artis": izlenme_artisi((izlenme or {}).get(v["id"], []))} for v in yt.get("videolar", [])}
+    yayin = {v["id"]: yayin_kaydi(v, yt, izlenme or {}) for v in yt.get("videolar", [])}
     eslesen = set()
     for no in elle:
         oge(no)
@@ -560,7 +669,10 @@ def kanal_tara(k, ayar, elle, yt, izlenme=None):
                  gecmis=e.get("gecmis", []), render=e.get("render", []), canli=canli)
     bos = [v for v in yt.get("videolar", []) if v["id"] not in eslesen]
     return {"ogeler": list(ogeler.values()), "uyarilar": uyarilar, "eslesmeyen": bos,
-            "youtube": {"zaman": yt.get("zaman", 0), "hata": yt.get("hata", ""), "sayi": len(yayin)}}
+            "youtube": {"zaman": yt.get("zaman", 0), "hata": yt.get("hata", ""), "sayi": len(yayin), "kaynak": yt.get("kaynak", ""),
+                        "bagli": youtube_api.bagli(k["id"]) and not yt.get("dustu"), "dustu": bool(yt.get("dustu")),
+                        "analitikHata": yt.get("analitikHata", ""), "baglanti": BAGLANTI.get(k["id"], {}), "sayilar": yt.get("sayilar"),
+                        "aboneArtis": izlenme_artisi((izlenme or {}).get("abone:" + k["id"], []))}}
 
 
 def veri_topla():
@@ -576,7 +688,8 @@ def veri_topla():
             if akis.get("adres") != (k.get("youtube") or "").strip():
                 akis = {}
             kanallar[k["id"]] = kanal_tara(k, ayar, elle.get(k["id"], {}), akis, izlenme)
-    return {"ayar": ayar, "kanallar": kanallar, "sistem": sys.platform, "kare": bool(shutil.which("ffmpeg"))}
+    return {"ayar": ayar, "kanallar": kanallar, "sistem": sys.platform, "kare": bool(shutil.which("ffmpeg")),
+            "istemci": youtube_api.istemci_var()}
 
 
 ALANLAR = {"asama", "baslik", "tarih", "youtube", "not", "videolar", "render"}
@@ -662,20 +775,20 @@ def klasorde_goster(yol):
         subprocess.Popen(["xdg-open", str(Path(yol).parent)])
 
 
-def kare_uret(yol):
-    """Videodan küçük kapak karesi çıkarır; ffmpeg yoksa None."""
+def kare_uret(yol, an=None):
+    """Videodan küçük kapak karesi ya da `an` saniyesindeki kareyi çıkarır; ffmpeg yoksa None."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         return None
-    hedef = ONBELLEK / "kareler" / f"{damga(yol)}-{int(yol.stat().st_mtime)}-b.jpg"
+    hedef = ONBELLEK / "kareler" / f"{damga(yol)}-{int(yol.stat().st_mtime)}-{'b' if an is None else f'{an:.1f}'}.jpg"
     if hedef.exists():
         return hedef
     hedef.parent.mkdir(parents=True, exist_ok=True)
     with KARE_SIRASI:
-        for an in ("6", "0"):
+        for sn in ("6", "0") if an is None else (f"{an:.1f}",):
             try:
-                subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", an, "-i", str(yol), "-frames:v", "1",
-                                "-vf", "scale=720:-2", str(hedef)], timeout=40, stdin=subprocess.DEVNULL)
+                subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", sn, "-i", str(yol), "-frames:v", "1",
+                                "-vf", "scale=720:-2" if an is None else "scale=360:-2", str(hedef)], timeout=40, stdin=subprocess.DEVNULL)
             except subprocess.TimeoutExpired:
                 return None
             if hedef.exists():
@@ -745,7 +858,7 @@ class Istek(BaseHTTPRequestHandler):
         if ne == "gorsel":
             yol = gorsel_bul(yol, q.get("ad", ""))
         if ne == "kare":
-            yol = kare_uret(yol)
+            yol = kare_uret(yol, float(q["an"]) if re.fullmatch(r"\d{1,6}(\.\d)?", q.get("an", "")) else None)
         if not yol:
             return self.json({"hata": "Görsel yok."}, 404)
         if ne != "dosya" or yol.suffix.lower() in GORSEL_UZANTI:
@@ -795,6 +908,8 @@ class Istek(BaseHTTPRequestHandler):
                     json_yaz(AYAR, ayar_denetle(v))
             elif self.path == "/api/youtube":
                 youtube_yenile(ayar_oku())
+            elif self.path == "/api/bagla":
+                baglamayi_baslat(v["kanal"])
             elif self.path == "/api/dene":
                 return self.json(self.dene(v))
             elif self.path == "/api/goster":
@@ -962,6 +1077,9 @@ def ana():
         k.add_argument("--" + ad)
     for ad in ("senaryo", "video", "haric"):
         k.add_argument("--" + ad, action="append")
+    g = alt.add_parser("bagla", help="YouTube istatistikleri için yalnız okuma izni al")
+    g.add_argument("kanal")
+    g.add_argument("--istemci", help="Google Cloud'dan indirilen 'Desktop app' dosyası; bir kez yazılır, yeri hatırlanır")
     b = alt.add_parser("beceri-kur", help="ajan becerisini kur")
     b.add_argument("--hedef", default="~/.claude/skills")
     a = p.parse_args()
@@ -991,11 +1109,21 @@ def ana():
             print(f"Kaydedildi: {kid} {no}, {len(yeni)} çizim kaydı")
         elif a.komut == "kanal":
             kanal_kaydet(a)
+        elif a.komut == "bagla":
+            if a.istemci:
+                youtube_api.istemci_sec(a.istemci)
+            ayar = ayar_oku()
+            k = next(x for x in ayar["kanallar"] if x["id"] == kanal_bul(ayar, a.kanal))
+            if not k.get("youtube"):
+                raise Hata("Önce kanalın YouTube adresini ekle.")
+            print(f"Tarayıcıda «{k['ad']}» kanalını seç ve izin ver. 5 dakika bekliyorum.", flush=True)
+            kanal_bagla(k)
+            print("Bağlandı.")
         elif a.komut == "beceri-kur":
             beceri_kur(a.hedef)
         else:
             calistir(a.port, not a.tarayici_acma)
-    except Hata as e:
+    except (Hata, youtube_api.ApiHatasi) as e:
         sys.exit(str(e))
 
 

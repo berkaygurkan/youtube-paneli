@@ -21,11 +21,14 @@ Komutlar macOS ve Linux'ta `python3`, Windows'ta `py -3` ile çalışır.
 6. Beceriyi kur: `python3 panel.py beceri-kur`. Kullanıcının `~/.claude/skills/youtube-paneli` klasörüne yazar; başka ajan için `--hedef <beceri klasörü>`. Böylece ajan başka projelerde de paneli güncelleyebilir. Depo sonradan taşınırsa komutu yeniden çalıştır.
 7. Paneli arka planda aç: `python3 panel.py`. Adres `http://127.0.0.1:4870`.
 
+## Kullanıcı istatistikleri bağlamak isterse
+README'deki "YouTube istatistikleri" adımlarını izlet. Google hesabına giriş, izin ve koşul adımlarını kullanıcı kendisi yapar. İstemci dosyasını ve `~/.config/youtube-paneli/` içindeki jetonları açma, yazdırma, kopyalama, depoya koyma.
+
 ## Günlük kullanım
 Komutlar ve güncelleme kuralları `beceri/SKILL.md` dosyasında. Oradaki kurallar burada da geçerli.
 
 ## Kodu değiştirirken
-- `panel.py` sunucu ve komutlar, `arayuz/` arayüz, `varsayilan-ayar.json` ilk ayarlar.
+- `panel.py` sunucu ve komutlar, `youtube_api.py` YouTube izni ve istatistikler (yalnız okuma yetkisi; genişletme), `arayuz/` arayüz, `varsayilan-ayar.json` ilk ayarlar.
 - Kullanıcının kendi ayarı ve durumları `kisisel/` içindedir ve `.gitignore` kapsamındadır. Asla commit etme; örnek, test ve ekran görüntüsünde gerçek veriyi kullanma.
 - Sunucu yalnız `127.0.0.1` üzerinde dinler; bunu açma.
 - Test: `python3 -m unittest test_panel`

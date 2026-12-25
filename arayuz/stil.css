@@ -107,6 +107,36 @@ main{padding:var(--s6) var(--kenar) var(--s7);max-width:1440px;margin:auto}
 .stok small{display:block;margin-top:var(--s1);line-height:1.3}
 .stok small span{display:block}
 .stok .bugun small{color:var(--yazi);font-weight:600}
+/* izleyici eğrisi */
+.ozetCumle .metinDugme{min-height:0;display:inline}
+.egri select{border:1px solid var(--cizgi);background:var(--yuzey);min-height:var(--boy);padding:0 var(--s2);max-width:min(480px,100%)}
+.egri .ozetCumle{margin-bottom:var(--s1)}
+.baglaSatir{display:flex;justify-content:space-between;align-items:center;gap:var(--s4);max-width:640px;border-top:1px solid var(--cizgi);padding:var(--s2) 0;margin-top:var(--s2)}
+.okuma{color:var(--soluk);margin-bottom:var(--s3)}
+.film{position:relative}
+.serit{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:2px;margin-bottom:var(--s2)}
+.serit img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--uzeri)}
+.serit.dikey img{aspect-ratio:9/16}
+.alan2{position:relative;height:200px;border-bottom:1px solid var(--soluk)}
+.alan2 svg{display:block;width:100%;height:100%;overflow:visible}
+.alan2 path{stroke:var(--cizgi);fill:none;vector-effect:non-scaling-stroke}
+.alan2 polyline{stroke:var(--yazi);stroke-width:2;stroke-linejoin:round;fill:none;vector-effect:non-scaling-stroke}
+.alan2 polygon{fill:var(--ton3);opacity:.4}
+.alan2 small{position:absolute;right:0;margin-top:2px;padding:0 var(--s1);background:var(--zemin)}
+.film .cizgi{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--yazi);pointer-events:none}
+.film .an{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:crosshair}
+.film:has(.an:focus-visible){outline:2px solid var(--yazi);outline-offset:4px}
+.eksen{display:flex;justify-content:space-between;margin-top:var(--s1)}
+.egriAlt{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s5) var(--s7);margin-top:var(--s5)}
+.egriAlt+.ipucu{margin-top:var(--s4)}
+.egriAlt h3{font-size:var(--f2);font-weight:600;border-top:1px solid var(--cizgi);padding-top:var(--s4)}
+.egriAlt .tablo th,.egriAlt .tablo td{padding-top:var(--s2);padding-bottom:var(--s2);border-top:0}
+.egriAlt .rakamlar{align-content:start}
+.egriAlt .tablo th{width:45%}
+.egriAlt .tablo .s{width:64px}
+.saatler{max-width:960px}
+.izl .genis{width:20%;min-width:128px}
+
 .render{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) 72px 72px 64px auto;gap:var(--s1) var(--s2);align-items:end;border-top:1px solid var(--cizgi);padding:var(--s2) 0}
 .renderler{margin-top:var(--s2)}
 .render label{font-size:var(--f1);color:var(--soluk)}
@@ -252,7 +282,7 @@ input[type=color]{width:40px;height:var(--boy);padding:var(--s1);border:1px soli
 }
 @media(max-width:899px){
   :root{--boy:44px;--bolum:var(--s6)}
-  .masa{grid-template-columns:1fr}
+  .masa,.egriAlt{grid-template-columns:1fr}
   .ust .secici{order:5;flex:1 1 100%;overflow-x:auto}
   .ust .secici button,main .secici button{white-space:nowrap}
   main .secici{overflow-x:auto}
@@ -280,6 +310,8 @@ input[type=color]{width:40px;height:var(--boy);padding:var(--s1);border:1px soli
   .ust .secici{gap:var(--s4);justify-content:space-between}
   .ust input{flex-basis:96px}
   .rakamlar{grid-template-columns:1fr 1fr}
+  .serit img:nth-child(even){display:none}
+  .serit{grid-template-columns:repeat(calc(var(--n)/2),minmax(0,1fr))}
   .stok{gap:var(--s1)}
   .stok small{text-align:center}
   .stok small span{display:none}

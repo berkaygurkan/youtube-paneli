@@ -7,7 +7,7 @@ let V = null;               // sunucudan gelen veri
 let acik = null;            // çekmecedeki video {kanal, no}
 let bekleyenKayit = null;   // yazılırken geciktirilen kayıt
 let ay = new Date(); ay.setDate(1);
-const S = { gorunum: null, kanal: null, asama: null, ara: "", bekler: false, gruplar: {}, daha: {}, sira: [2, -1] };
+const S = { gorunum: null, kanal: null, asama: null, ara: "", bekler: false, gruplar: {}, daha: {}, sira: [2, -1], vsira: [1, -1], egri: null, an: 0 };
 
 // ---------- sunucu ----------
 async function istek(yol, govde) {
@@ -90,7 +90,7 @@ const sirala = l => l.sort((x, y) => {
 // ---------- ana ekran ----------
 function ciz() {
   const g = V.ayar.gorunum;
-  S.gorunum ||= g.gorunum;
+  S.gorunum ||= g.gorunum === "istatistik" ? "izlenme" : g.gorunum;
   const koyu = g.tema === "koyu" || (g.tema === "sistem" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.tema = koyu ? "koyu" : "acik";
   document.documentElement.dataset.yogunluk = g.yogunluk;
@@ -103,17 +103,19 @@ function ciz() {
   const kay = [scrollX, scrollY], pk = $(".pano")?.scrollLeft;
   const govde = { pano, takvim, liste }[S.gorunum]?.();
   $("#ana").innerHTML = S.gorunum === "ozet" ? uyarilar() + (g.masa ? masa() : "") + ozetSayilar() + (g.gunler ? gunler() : "") + (g.surec ? surec() : "")
-    : S.gorunum === "istatistik" ? istatistik() : (g.surec && S.gorunum === "liste" ? surec() : "") + suzgec() + govde;
+    : S.gorunum === "izlenme" ? izlenme() : S.gorunum === "uretim" ? uretim() : (g.surec && S.gorunum === "liste" ? surec() : "") + suzgec() + govde;
   if (pk && $(".pano")) $(".pano").scrollLeft = pk;
   scrollTo(...kay);
+  if ($(".egri .an")) egriOku(S.an);
   if (acik && !$("#cekmece").contains(document.activeElement)) cekmeceCiz();
 }
 
 function uyarilar() {
-  return kanallar().map(k => {
+  return (eskiSunucu() ? ESKI : "") + kanallar().map(k => {
     const v = V.kanallar[k.id];
     const u = [...v.uyarilar, v.youtube.hata].filter(Boolean).map(m => `<div class="uyari"><b>${esc(k.ad)}</b> ${esc(m)}</div>`);
     const secenek = v.ogeler.filter(o => !o.canli).map(o => `<option value="${esc(o.no)}">${esc(o.etiket)} ${esc(o.baslik)}</option>`).join("");
+    if (v.youtube.dustu) u.push(`<div class="uyari"><span><b>${esc(k.ad)}</b> YouTube izninin süresi doldu; izlenmeler herkese açık sayfadan okunuyor.</span>${baglaDugmesi(k)}</div>`);
     v.eslesmeyen.forEach(y => u.push(`<div class="uyari"><span><b>${esc(k.ad)}</b> kanalında yayında, panelde karşılığı seçilmemiş: <a href="${esc(y.url)}" target="_blank" rel="noopener">${esc(y.baslik)}</a></span>
       <select class="asama" data-eslestir="${esc(y.url)}" data-kanal="${esc(k.id)}" aria-label="Hangi video?"><option value="">Hangi video?</option>${secenek}<option value="yeni:${esc(y.id)}">Yeni kayıt olarak ekle</option></select></div>`));
     return u.join("");
@@ -155,7 +157,7 @@ function masa() {
 const goruntu = v => v?.boy ? `${v.en} × ${v.boy}` : "";
 const teknik = o => { const t = [sureYaz(uzunluk(o)), goruntu(o.videolar[0]), sonMakine(o)].filter(Boolean); return t.length ? `<small>${esc(t.join(", "))}</small>` : ""; };
 
-// ---------- istatistik ----------
+// ---------- izlenme ve üretim ----------
 const rakamlar = l => `<dl class="rakamlar">${l.map(([ad, deger, alt]) => `<div><dt>${ad}</dt><dd>${deger}</dd><small>${alt || ""}</small></div>`).join("")}</dl>`;
 function stok(l) {
   const bas = new Date(); bas.setHours(0, 0, 0, 0);
@@ -167,7 +169,7 @@ function stok(l) {
 function ozetSayilar() {
   const l = hepsi(), y = l.filter(o => o.canli), s = stok(l), f = l.filter(basladiMi);
   if (!f.length && !y.length) return "";
-  return `<section class="bolum"><div class="bbas"><h2>Rakamlarla</h2><button class="metinDugme" data-is="istatistik">Bütün istatistikler</button></div>${rakamlar([
+  return `<section class="bolum"><div class="bbas"><h2>Rakamlarla</h2><button class="metinDugme" data-is="izlenme">İzlenme ayrıntıları</button></div>${sonGun(y)}${rakamlar([
     ["Yayında", sayi(y.length), `${sayi(topla(y, o => o.canli.izlenme))} izlenme`],
     ["Filmi olan video", sayi(f.length), `${sayi(l.filter(o => !asamaBul(o.asama).kapali).length)} videodan`],
     ["Önümüzdeki 14 gün", sayi(s.plan.length), `yayın planlı, ${s.hazir} tanesi hazır`],
@@ -178,19 +180,96 @@ const hiz = l => { const t = l.filter(r => r.sure && r.kare); return t.length ? 
 const yok = `<span class="yok" title="Bu bilgi yazılmamış" aria-label="yazılmamış">–</span>`;
 const cubuk = (n, enCok) => `<span class="cubuk"><b>${sayi(n)}</b><i style="width:${n ? Math.max(1, 100 * n / enCok) : 0}%"></i></span>`;
 
-function istatistik() {
-  const l = hepsi().filter(o => !S.kanal || o.kanal === S.kanal), y = l.filter(o => o.canli), f = l.filter(basladiMi), r = isKaydi(l), s = stok(l);
+const kanalSec = () => `<div class="secici" role="group" aria-label="Kanal"><button data-ist-kanal="" aria-pressed="${!S.kanal}">Bütün kanallar</button>${kanallar().map(k => `<button class="kanal" style="--k:${k.renk}" data-ist-kanal="${esc(k.id)}" aria-pressed="${S.kanal === k.id}">${esc(k.ad)}</button>`).join("")}</div>`;
+
+function uretim() {
+  const l = hepsi().filter(o => !S.kanal || o.kanal === S.kanal), f = l.filter(basladiMi), r = isKaydi(l), s = stok(l);
   const sureli = r.filter(x => x.sure), kredi = topla(r, x => x.kredi);
-  const sec = `<div class="secici" role="group" aria-label="Kanal"><button data-ist-kanal="" aria-pressed="${!S.kanal}">Bütün kanallar</button>${kanallar().map(k => `<button class="kanal" style="--k:${k.renk}" data-ist-kanal="${esc(k.id)}" aria-pressed="${S.kanal === k.id}">${esc(k.ad)}</button>`).join("")}</div>`;
   const boyutT = topla(f, o => topla(o.videolar, v => v.boyut)), surum = topla(f, o => o.videolar.length);
-  return `<section class="bolum">${sec}${rakamlar([
-    ["Yayında", sayi(y.length), `${sayi(topla(y, o => o.canli.izlenme))} izlenme`],
-    ["Yayındaki süre", sureYaz(topla(y, uzunluk)) || "0", "YouTube'daki videoların toplamı"],
+  return `<section class="bolum">${kanalSec()}${rakamlar([
     ["Filmi olan video", sayi(f.length), `${sayi(surum)} sürüm, ${boyut(boyutT)}`],
     ["Çizilen kare", sayi(topla(r, x => x.kare)), `${sayi(r.length)} çizim kaydından`],
     ["Makine süresi", sureYaz(topla(sureli, x => x.sure)) || "0", `${sayi(r.length)} kaydın ${sayi(sureli.length)} tanesinde süre yazılı`],
     ["Colab kredisi", sayi(kredi, 2), `${sayi(r.filter(x => x.kredi).length)} kayıtta yazılı`]].filter(x => x[0] !== "Colab kredisi" || kredi))}</section>
-    ${makineler(r, l)}${stokCiz(s)}${izlenmeler(y)}${kanalTablosu()}${dokum(l)}`;
+    ${makineler(r, l)}${stokCiz(s)}${kanalTablosu()}${dokum(l)}`;
+}
+
+// Son 24 saatin özeti: yalnız ölçülmüş videolar sayılır.
+const yeniGeldi = y => ({ olculen: y.filter(o => o.canli.artis != null), n: topla(y, o => Math.max(0, o.canli.artis || 0)) });
+function sonGun(y) {
+  const { olculen, n } = yeniGeldi(y);
+  if (!olculen.length) return "";
+  const ilk = [...olculen].sort((a, b) => b.canli.artis - a.canli.artis)[0];
+  const abone = topla(kanallar(), k => V.kanallar[k.id].youtube.aboneArtis);
+  return `<p class="ozetCumle">Son 24 saatte ${n ? `<b>${sayi(n)} izlenme</b> geldi${olculen.length > 1 ? `; en çok <button class="metinDugme" data-ac ${kimlik(ilk)}>${esc(ilk.baslik)}</button> (${sayi(ilk.canli.artis)})` : ""}` : "yeni izlenme yok"}${abone > 0 ? `, ${sayi(abone)} yeni abone` : ""}.</p>`;
+}
+const baglaDugmesi = k => { const b = V.kanallar[k.id].youtube.baglanti; return b.bekliyor ? `<small>Tarayıcıda izin bekleniyor…</small>` : `<button class="dugme" data-bagla="${esc(k.id)}">${V.kanallar[k.id].youtube.dustu ? "Yeniden bağla" : "Bağla"}</button>`; };
+function baglantilar(ks) {
+  const yt = ks.filter(k => k.youtube), bagsiz = yt.filter(k => !V.kanallar[k.id].youtube.bagli);
+  const hata = yt.flatMap(k => { const y = V.kanallar[k.id].youtube; return [y.hata, y.baglanti.hata, y.bagli && y.analitikHata].filter(Boolean).map(m => `<div class="uyari"><span><b>${esc(k.ad)}</b> ${esc(m)}</span></div>`); }).join("");
+  if (!bagsiz.length) return hata;
+  return hata + (V.istemci ? `<div class="bolum"><p>Kanalını bağlayınca abone, beğeni, izlenme süresi ve izleyici eğrisi gelir. Panel yalnız okuma izni ister.</p>${bagsiz.map(k => `<p class="baglaSatir"><span><b>${esc(k.ad)}</b> ${V.kanallar[k.id].youtube.dustu ? "izninin süresi doldu" : "bağlı değil"}</span>${baglaDugmesi(k)}</p>`).join("")}</div>`
+    : `<p class="ipucu">Şu an yalnız herkese açık izlenmeler okunuyor. Abone, beğeni ve izleyici eğrisi için README'deki “YouTube istatistikleri” bölümünü ajanına uygulat.</p>`);
+}
+
+// Arayüz diskten hemen yenilenir, sunucu ise ancak panel yeniden açılınca.
+const eskiSunucu = () => V.istemci === undefined;
+const ESKI = `<div class="uyari"><span><b>Panel güncellendi.</b> Yeni ekranlar için paneli tamamen kapatıp yeniden aç (Mac uygulamasında Cmd+Q).</span></div>`;
+function izlenme() {
+  if (eskiSunucu()) return ESKI;
+  const ks = kanallar().filter(k => !S.kanal || k.id === S.kanal), y = ks.flatMap(k => V.kanallar[k.id].ogeler).filter(o => o.canli);
+  const yt = ks.map(k => V.kanallar[k.id].youtube), ab = yt.filter(x => x.sayilar?.abone != null), { olculen, n } = yeniGeldi(y);
+  const var_ = ad => y.filter(o => o.canli[ad] != null), an = y.filter(o => o.canli.analitik?.dakika != null);
+  const toplam = (ad, l = var_(ad)) => l.length ? sayi(topla(l, o => o.canli[ad])) : yok;
+  const abArtis = topla(ab, x => x.aboneArtis);
+  if (!y.length) return `<section class="bolum">${kanalSec()}</section>${baglantilar(ks)}<p class="bos">Bu seçimde YouTube'da herkese açık video yok.</p>`;
+  return `<section class="bolum">${kanalSec()}${rakamlar([
+    ["İzlenme", toplam("izlenme"), `${sayi(y.length)} videoda`],
+    ["Son 24 saat", olculen.length ? "+" + sayi(n) : yok, olculen.length ? `${sayi(y.length)} videonun ${sayi(olculen.length)} tanesi ölçüldü` : "kayıt birikiyor"],
+    ["Abone", ab.length ? sayi(topla(ab, x => x.sayilar.abone)) : yok, ab.length ? (abArtis ? `son 24 saatte ${abArtis > 0 ? "+" : ""}${sayi(abArtis)}` : ks.length > 1 ? "kanalların toplamı" : "") : "kanal bağlı değil"],
+    ["Beğeni", toplam("begeni"), var_("yorum").length ? `${toplam("yorum")} yorum` : ""],
+    ["İzlenen süre", an.length ? sureYaz(60 * topla(an, o => o.canli.analitik.dakika)) || "0" : yok, an.length ? `${sayi(an.length)} videodan` : "YouTube henüz vermedi"]])}</section>
+    ${baglantilar(ks)}${egri(y)}${izlenmeler(y)}${yayinSaatleri(y)}${kanalIzlenme()}`;
+}
+
+// ---------- izleyici eğrisi ----------
+const KAYNAK = { SHORTS: "Shorts akışı", YT_SEARCH: "YouTube araması", RELATED_VIDEO: "Önerilen videolar", SUBSCRIBER: "Ana sayfa ve abonelikler", YT_CHANNEL: "Kanal sayfası", EXT_URL: "Başka siteler", NO_LINK_OTHER: "Doğrudan ya da bilinmiyor", NO_LINK_EMBEDDED: "Başka sitede gömülü", PLAYLIST: "Oynatma listesi", NOTIFICATION: "Bildirim", END_SCREEN: "Bitiş ekranı", YT_OTHER_PAGE: "Diğer YouTube sayfaları", HASHTAGS: "Etiket sayfası", SOUND_PAGE: "Ses sayfası", ADVERTISING: "Reklam", SHORTS_CONTENT_LINKS: "Shorts bağlantısı" };
+const saatYazimi = s => { s = Math.round(s); const p = n => String(n).padStart(2, "0"); return s >= 3600 ? `${Math.floor(s / 3600)}:${p(Math.floor(s % 3600 / 60))}:${p(s % 60)}` : `${Math.floor(s / 60)}:${p(s % 60)}`; };
+const yuzde = x => "%" + sayi(100 * x);
+// Yayımlanan sürüm: uzunluğu YouTube'dakiyle tutan dosya.
+const yayinDosyasi = o => o.videolar.find(v => v.sure && o.canli.sure && Math.abs(v.sure - o.canli.sure) <= Math.max(2, o.canli.sure * .01));
+const seciliEgri = y => y.find(o => o.canli.id === S.egri) || [...y].sort((a, b) => (b.canli.analitik?.egri?.length || 0) - (a.canli.analitik?.egri?.length || 0) || (b.canli.izlenme || 0) - (a.canli.izlenme || 0))[0];
+function egri(y) {
+  const o = seciliEgri(y), a = o.canli.analitik, e = a?.egri || [], sure = o.canli.sure || 0, dosya = V.kare && yayinDosyasi(o);
+  const n = dosya ? (dosya.boy > dosya.en ? 12 : 8) : 0, ust = Math.max(1, ...e.map(p => p[1]));
+  const sec = `<select data-egri aria-label="Video">${y.map(v => `<option value="${esc(v.canli.id)}" ${v === o ? "selected" : ""}>${esc(v.canli.baslik)}</option>`).join("")}</select>`;
+  const serit = n ? `<div class="serit ${dosya.boy > dosya.en ? "dikey" : ""}">${Array.from({ length: n }, (_, i) => `<img loading="lazy" alt="" src="/kare/${dosya.id}?an=${(sure * (i + .5) / n).toFixed(1)}">`).join("")}</div>` : "";
+  const nokta = e.map(([x, d]) => `${(1000 * x).toFixed(1)},${(200 - 200 * d / ust).toFixed(1)}`).join(" ");
+  let cumle = "";
+  if (e.length > 9) {
+    const g = n || 8, deger = x => e.reduce((b, p) => Math.abs(p[0] - x) < Math.abs(b[0] - x) ? p : b)[1];
+    const k = Array.from({ length: g }, (_, i) => [i / g, (i + 1) / g, deger(i / g), deger((i + 1) / g)]).sort((p, q) => (q[2] - q[3]) - (p[2] - p[3]))[0];
+    if (k[2] > k[3]) cumle = `<p class="ozetCumle">En büyük kayıp <b>${saatYazimi(k[0] * sure)} ile ${saatYazimi(k[1] * sure)}</b> arasında: ${yuzde(k[2])} → ${yuzde(k[3])}.</p>`;
+  }
+  const kap = V.kanallar[o.kanal].youtube;
+  const neden = !kap.bagli ? "Eğri, kanal bağlanınca gelir." : kap.analitikHata ? "" : "YouTube bu video için henüz eğri vermiyor. İzlenme azken ve ilk günlerde boş kalır.";
+  const cizim = e.length ? `<div class="alan2"><svg viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 ${200 - 200 / ust}H1000M0 ${200 - 100 / ust}H1000"/><polygon points="${1000 * e[0][0]},200 ${nokta} 1000,200"/><polyline points="${nokta}"/></svg><small style="top:${100 - 100 / ust}%">%100</small><small style="top:${100 - 50 / ust}%">%50</small></div>
+      <i class="cizgi"></i><input class="an" type="range" min="0" max="${e.length - 1}" value="${Math.min(S.an, e.length - 1)}" aria-label="Videodaki an">` : `<p class="bos">${neden}</p>`;
+  const kaynak = a?.kaynak || [], kt = topla(kaynak, x => x[1]);
+  const kunye = a && (a.ortYuzde != null || kaynak.length) ? `<div class="egriAlt">${a.ortYuzde != null ? rakamlar([
+    ["Ortalama izlenen", "%" + sayi(a.ortYuzde), "videonun ne kadarı"], ["Ortalama süre", sureYaz(Math.round(a.ortSure || 0)) || "0", `${sureYaz(sure)} içinden`],
+    ["Kazandırdığı abone", sayi(a.abone || 0), "bu videodan"]]) : ""}
+    ${kaynak.length ? `<div><h3>Nereden geldiler</h3><table class="tablo">${kaynak.slice(0, 5).map(([t, k]) => `<tr><th scope="row">${esc(KAYNAK[t] || t)}</th><td>${cubuk(k, kaynak[0][1])}</td><td class="s">${yuzde(k / kt)}</td></tr>`).join("")}</table></div>` : ""}</div>
+    <p class="ipucu">YouTube bu bölümü gecikmeli verir; son günler eksik olabilir ve toplam, güncel izlenmeyle tutmayabilir. Son okuma ${new Date(a.zaman * 1000).toLocaleString("tr", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.</p>` : "";
+  return `<section class="bolum egri" data-egri-kutu style="--n:${n}"><div class="bbas"><h2>İzleyici nerede gidiyor</h2>${sec}</div>${cumle}${e.length ? `<p class="okuma" aria-live="off"></p>` : ""}
+    <div class="film ${e.length ? "" : "bosfilm"}">${serit}${cizim}</div>${e.length ? `<div class="eksen">${[0, .25, .5, .75, 1].map(x => `<small>${saatYazimi(x * sure)}</small>`).join("")}</div>` : ""}${kunye}</section>`;
+}
+function egriOku(i) {
+  const y = hepsi().filter(o => o.canli && (!S.kanal || o.kanal === S.kanal)), o = seciliEgri(y), e = o.canli.analitik.egri;
+  i = Math.max(0, Math.min(e.length - 1, i)); S.an = i;
+  const [x, d] = e[i], m = `${saatYazimi(x * o.canli.sure)} anında izleyenlerin ${yuzde(d)} kadarı hâlâ izliyor.`;
+  $(".egri .cizgi").style.left = 100 * x + "%"; $(".egri .okuma").textContent = m;
+  const g = $(".egri .an"); g.value = i; g.setAttribute("aria-valuetext", m);
 }
 function makineler(r, l) {
   const bosOlan = l.filter(o => (basladiMi(o) || o.canli) && !o.render.length);
@@ -207,19 +286,39 @@ function stokCiz(s) {
     <p class="ozetCumle">${s.plan.length ? `Planlı ${s.plan.length} yayının ${s.hazir} tanesi hazır.` : "Planlı yayın yok."} ${s.bos ? `${s.bos} günde yayın yok.` : ""}</p>
     <div class="stok">${s.gunler.map(({ d, l }, i) => `<div class="${i ? "" : "bugun"}"><div class="yigin">${[...l].sort((a, b) => "buh".indexOf(tur(a)) - "buh".indexOf(tur(b))).map(o => `<button class="kutu ${tur(o)}" data-ac ${kimlik(o)} title="${esc(`${o.baslik}\n${kanalBul(o.kanal).ad}, ${saatYaz(yayinZamani(o))}\n${ad[tur(o)]}`)}" aria-label="${esc(`${gunYaz(d)}, ${o.baslik}: ${ad[tur(o)]}`)}"></button>`).join("")}</div><small><span>${d.toLocaleDateString("tr", { weekday: "short" })}</span>${d.getDate()}</small></div>`).join("")}</div></section>`;
 }
+const yas = o => (Date.now() - zamanCoz(o.canli.zaman)) / 3600000;
+const VTABLO = [["Video", o => kucult(o.canli.baslik)], ["İzlenme", o => o.canli.izlenme, 1], ["Son 24 saat", o => o.canli.artis, 1], ["İlk 24 saat", o => o.canli.ilk24, 1], ["İlk 7 gün", o => o.canli.ilk7, 1], ["Beğeni", o => o.canli.begeni, 1], ["Yorum", o => o.canli.yorum, 1], ["Ort. izlenen", o => o.canli.analitik?.ortYuzde, 1], ["Yayında", o => -yas(o), 1]];
 function izlenmeler(y) {
-  if (!y.length) return "";
-  const l = [...y].sort((a, b) => (b.canli.izlenme || 0) - (a.canli.izlenme || 0)), enCok = Math.max(1, ...l.map(o => o.canli.izlenme || 0));
-  const gecen = o => { const s = (Date.now() - zamanCoz(o.canli.zaman)) / 3600000; return s < 48 ? `${Math.max(0, Math.round(s))} saat` : `${Math.round(s / 24)} gün`; };
-  return `<section class="bolum"><div class="bbas"><h2>YouTube'daki videolar</h2></div><div class="kaydir"><table class="tablo"><thead><tr><th>Video</th><th class="genis">İzlenme</th><th class="s">Son 24 saat</th><th class="s">Yayında</th><th class="s">Uzunluk</th></tr></thead><tbody>
-    ${l.map(o => `<tr><th scope="row"><button data-ac ${kimlik(o)} style="${renk(o)}"><b>${esc(o.canli.baslik)}</b>${kanalYaz(o)}</button></th><td>${cubuk(o.canli.izlenme || 0, enCok)}</td><td class="s">${o.canli.artis == null ? `<span class="yok">birikiyor</span>` : "+" + sayi(o.canli.artis)}</td><td class="s">${gecen(o)}</td><td class="s">${sureYaz(o.canli.sure)}</td></tr>`).join("")}</tbody></table></div>
-    <p class="ipucu">İzlenmeyi panel açıkken saatte bir kaydeder; ilk 24 saat dolunca artış görünür.</p></section>`;
+  const [i, yon] = S.vsira, d = VTABLO[i][1], enCok = Math.max(1, ...y.map(o => o.canli.izlenme || 0));
+  const l = [...y].sort((a, b) => { const p = d(a), q = d(b); return p == null || q == null ? (p == null) - (q == null) : yon * (typeof p === "string" ? p.localeCompare(q, "tr") : p - q); });
+  const gecen = o => { const s = yas(o); return s < 48 ? `${Math.max(0, Math.round(s))} saat` : `${Math.round(s / 24)} gün`; };
+  const ilk = (o, ad, saat) => o.canli[ad] != null ? sayi(o.canli[ad]) : yas(o) < saat ? `<span class="yok">dolmadı</span>` : `<span class="yok" title="O sırada panel kapalıydı" aria-label="ölçülmedi">–</span>`;
+  const de = n => n == null ? yok : sayi(n);
+  return `<section class="bolum"><div class="bbas"><h2>YouTube'daki videolar</h2></div><div class="kaydir"><table class="tablo izl"><thead><tr>${VTABLO.map(([ad, , s], n) => `<th class="${n === 1 ? "genis" : s ? "s" : ""}" aria-sort="${n === i ? (yon > 0 ? "ascending" : "descending") : "none"}"><button data-vsirala="${n}">${ad}${n === i ? (yon > 0 ? " ↑" : " ↓") : ""}</button></th>`).join("")}</tr></thead><tbody>
+    ${l.map(o => `<tr><th scope="row"><button data-ac ${kimlik(o)} style="${renk(o)}"><b>${esc(o.canli.baslik)}</b>${kanalYaz(o, sureYaz(o.canli.sure))}</button></th><td>${o.canli.izlenme == null ? yok : cubuk(o.canli.izlenme, enCok)}</td><td class="s">${o.canli.artis == null ? yok : (o.canli.artis < 0 ? "" : "+") + sayi(o.canli.artis)}</td><td class="s">${ilk(o, "ilk24", 24)}</td><td class="s">${ilk(o, "ilk7", 168)}</td><td class="s">${de(o.canli.begeni)}</td><td class="s">${de(o.canli.yorum)}</td><td class="s">${o.canli.analitik?.ortYuzde == null ? yok : "%" + sayi(o.canli.analitik.ortYuzde)}</td><td class="s">${gecen(o)}</td></tr>`).join("")}</tbody></table></div>
+    <p class="ipucu">Eski video hep önde görünmesin diye ilk 24 saat ve ilk 7 gün sütunlarını karşılaştır. Panel izlenmeyi açıkken saatte bir kaydeder; uzun süre kapalı kalırsa o değer ölçülemez.</p></section>`;
+}
+function yayinSaatleri(y) {
+  const g = {};
+  y.forEach(o => { const s = zamanCoz(o.canli.zaman).getHours(), p = n => String(n % 24).padStart(2, "0") + ":00", saat = `${p(s)}–${p(s + 1)}`; (g[o.kanal + saat] ||= { o, saat, l: [] }).l.push(o); });
+  const ort = (l, ad) => { const v = l.filter(o => o.canli[ad] != null); return v.length ? `${sayi(topla(v, o => o.canli[ad]) / v.length)}<small>${v.length} video</small>` : yok; };
+  const s = Object.values(g).sort((a, b) => kanallar().indexOf(kanalBul(a.o.kanal)) - kanallar().indexOf(kanalBul(b.o.kanal)) || a.saat.localeCompare(b.saat));
+  return `<section class="bolum"><div class="bbas"><h2>Hangi saat daha iyi</h2></div><div class="kaydir"><table class="tablo saatler"><thead><tr><th>Kanal</th><th class="s">Yayın saati</th><th class="s">Video</th><th class="s">İlk 24 saat, ortalama</th><th class="s">İlk 7 gün, ortalama</th></tr></thead><tbody>
+    ${s.map(x => `<tr><th scope="row"><span class="kanal" style="${renk(x.o)}">${esc(kanalBul(x.o.kanal).ad)}</span></th><td class="s">${x.saat}</td><td class="s">${x.l.length}</td><td class="s">${ort(x.l, "ilk24")}</td><td class="s">${ort(x.l, "ilk7")}</td></tr>`).join("")}</tbody></table></div>
+    <p class="ipucu">Aynı kanalın saatlerini karşılaştır. Her saatte en az 5 video ölçülmeden karar verme; daha azı tek bir videonun şansı olabilir.</p></section>`;
+}
+function kanalIzlenme() {
+  if (kanallar().length < 2 || S.kanal) return "";
+  return `<section class="bolum"><div class="bbas"><h2>Kanallar</h2></div><div class="kaydir"><table class="tablo"><thead><tr><th>Kanal</th><th class="s">Abone</th><th class="s">Yayında</th><th class="s">İzlenme</th><th class="s">Son 24 saat</th><th class="s">Beğeni</th></tr></thead><tbody>${kanallar().map(k => {
+    const y = V.kanallar[k.id].ogeler.filter(o => o.canli), yt = V.kanallar[k.id].youtube, { olculen, n } = yeniGeldi(y), b = y.filter(o => o.canli.begeni != null);
+    return `<tr><th scope="row"><button class="kanal" style="--k:${k.renk}" data-ist-kanal="${esc(k.id)}"><b>${esc(k.ad)}</b></button></th><td class="s">${yt.sayilar?.abone == null ? yok : sayi(yt.sayilar.abone)}</td><td class="s">${y.length}</td><td class="s">${sayi(topla(y, o => o.canli.izlenme))}</td><td class="s">${olculen.length ? "+" + sayi(n) : yok}</td><td class="s">${b.length ? sayi(topla(b, o => o.canli.begeni)) : yok}</td></tr>`;
+  }).join("")}</tbody></table></div></section>`;
 }
 function kanalTablosu() {
   if (kanallar().length < 2 || S.kanal) return "";
-  return `<section class="bolum"><div class="bbas"><h2>Kanallar</h2></div><div class="kaydir"><table class="tablo"><thead><tr><th>Kanal</th><th class="s">Yayında</th><th class="s">İzlenme</th><th class="s">Hazır</th><th class="s">Filmi olan</th><th class="s">Bütün videolar</th><th class="s">Dosyalar</th><th>Sıradaki yayın</th></tr></thead><tbody>${kanallar().map(k => {
+  return `<section class="bolum"><div class="bbas"><h2>Kanallar</h2></div><div class="kaydir"><table class="tablo"><thead><tr><th>Kanal</th><th class="s">Yayında</th><th class="s">Hazır</th><th class="s">Filmi olan</th><th class="s">Bütün videolar</th><th class="s">Dosyalar</th><th>Sıradaki yayın</th></tr></thead><tbody>${kanallar().map(k => {
     const l = V.kanallar[k.id].ogeler, y = l.filter(o => o.canli), n = l.filter(o => !bittiMi(o) && o.tarih && zamanCoz(o.tarih) > new Date()).sort((a, b) => zamanCoz(a.tarih) - zamanCoz(b.tarih))[0];
-    return `<tr><th scope="row"><button class="kanal" style="--k:${k.renk}" data-ist-kanal="${esc(k.id)}"><b>${esc(k.ad)}</b></button></th><td class="s">${y.length}</td><td class="s">${sayi(topla(y, o => o.canli.izlenme))}</td><td class="s">${l.filter(o => hazirMi(o) && o.asama !== "yayinda").length}</td><td class="s">${l.filter(basladiMi).length}</td><td class="s">${l.length}</td><td class="s">${boyut(topla(l, o => topla(o.videolar, v => v.boyut)))}</td><td>${n ? esc(gunYaz(zamanCoz(n.tarih)) + " " + saatYaz(n.tarih)) : `<span class="yok">planlanmadı</span>`}</td></tr>`;
+    return `<tr><th scope="row"><button class="kanal" style="--k:${k.renk}" data-ist-kanal="${esc(k.id)}"><b>${esc(k.ad)}</b></button></th><td class="s">${y.length}</td><td class="s">${l.filter(o => hazirMi(o) && o.asama !== "yayinda").length}</td><td class="s">${l.filter(basladiMi).length}</td><td class="s">${l.length}</td><td class="s">${boyut(topla(l, o => topla(o.videolar, v => v.boyut)))}</td><td>${n ? esc(gunYaz(zamanCoz(n.tarih)) + " " + saatYaz(n.tarih)) : `<span class="yok">planlanmadı</span>`}</td></tr>`;
   }).join("")}</tbody></table></div></section>`;
 }
 const DOKUM = [["Video", o => kucult(o.baslik)], ["Makine", o => sonMakine(o)], ["Kare", o => topla(o.render, r => r.kare), 1], ["Çizim süresi", o => topla(o.render, r => r.sure), 1], ["Kare başına", o => hiz(o.render), 1], ["Uzunluk", uzunluk, 1], ["Görüntü", o => o.videolar[0]?.boy || 0, 1], ["Sürüm", o => o.videolar.length, 1], ["Boyut", o => topla(o.videolar, v => v.boyut), 1]];
@@ -392,7 +491,7 @@ const kaynakAlanlari = [
   ["tablo", "Durum tablosu", "~/Belgeler/kanalim/durum.md", "No, Konu ve Durum sütunları olan bir Markdown tablosu. İsteğe bağlı."],
   ["takvim", "Yayın takvimi", "~/Belgeler/kanalim/takvim.md", "Tarih ve No (ya da Bölüm) sütunları olan bir Markdown tablosu. İsteğe bağlı."]];
 function ayarAc(yeniKanal) {
-  T = JSON.parse(JSON.stringify(V.ayar)); if (yeniKanal) kanalEkle(); ayarCiz(); $("#pencere").showModal();
+  T = JSON.parse(JSON.stringify(V.ayar)); if (T.gorunum.gorunum === "istatistik") T.gorunum.gorunum = "izlenme"; if (yeniKanal) kanalEkle(); ayarCiz(); $("#pencere").showModal();
 }
 function kanalEkle() {
   const renkler = ["#2f77b5", "#b5475f", "#5f7a2e", "#8a5bb0", "#b0701a", "#16808f"];
@@ -406,7 +505,7 @@ function ayarCiz() {
   const pencere = /Win/.test(navigator.platform);
   p.innerHTML = `<div class="pbas"><h2>Ayarlar</h2></div><div class="pic">
     <h3>Görünüm</h3><div class="ikili"><label class="alan"><span>Panelin adı</span><input data-ad value="${esc(T.ad)}"></label>
-    ${sec("tema", "Tema", [["sistem", "Bilgisayarla aynı"], ["acik", "Açık"], ["koyu", "Koyu"]])}${sec("gorunum", "Açılış ekranı", [["ozet", "Genel bakış"], ["liste", "Liste"], ["pano", "Pano"], ["takvim", "Takvim"], ["istatistik", "İstatistik"]])}
+    ${sec("tema", "Tema", [["sistem", "Bilgisayarla aynı"], ["acik", "Açık"], ["koyu", "Koyu"]])}${sec("gorunum", "Açılış ekranı", [["ozet", "Genel bakış"], ["liste", "Liste"], ["pano", "Pano"], ["takvim", "Takvim"], ["izlenme", "İzlenme"], ["uretim", "Üretim"]])}
     ${sec("grup", "Listeyi grupla", [["asama", "Aşamaya göre"], ["kanal", "Kanala göre"]])}${sec("yogunluk", "Satır aralığı", [["rahat", "Rahat"], ["sik", "Sık"]])}</div><div class="ust4">
     ${kutu("masa", "Sıradaki yayını ve seni bekleyenleri göster")}${kutu("surec", "Süreç tablosunu göster")}${kutu("gunler", "Önümüzdeki 7 günü göster")}${kutu("kapak", "Kapak karelerini göster")}${kutu("youtubeOtomatik", "YouTube'daki yayınları yarım saatte bir kontrol et")}</div>
     <h3>Kanallar</h3>${T.kanallar.map((k, i) => `<details class="kkart" data-i="${i}" ${k.yeni || acikKart.includes(String(i)) ? "open" : ""}><summary>${esc(k.ad || "Yeni kanal")}</summary><div>
@@ -461,7 +560,7 @@ const youtubeYenile = () => dene(async () => {
 });
 dar.addEventListener("change", () => V && ciz());
 $("#ayarlar").onclick = () => V && ayarAc();
-$("#ara").oninput = e => { S.ara = e.target.value.trim(); if (S.ara && ["ozet", "istatistik"].includes(S.gorunum)) S.gorunum = "liste"; if (V) ciz(); };
+$("#ara").oninput = e => { S.ara = e.target.value.trim(); if (S.ara && ["ozet", "izlenme", "uretim"].includes(S.gorunum)) S.gorunum = "liste"; if (V) ciz(); };
 $("#gorunumler").onclick = e => { const g = e.target.dataset.gorunum; if (g && V) { S.gorunum = g; ciz(); scrollTo(0, 0); } };
 
 document.addEventListener("click", e => {
@@ -469,8 +568,10 @@ document.addEventListener("click", e => {
   if (el.closest("select,#pencere,a")) return;
   const b = el.closest("button"), d = b?.dataset || {};
   if (d.is === "kanal-ekle") return ayarAc(true);
-  if (d.is === "istatistik") { S.gorunum = "istatistik"; S.kanal = null; ciz(); return scrollTo(0, 0); }
+  if (d.is === "izlenme") { S.gorunum = "izlenme"; S.kanal = null; ciz(); return scrollTo(0, 0); }
   if ("istKanal" in d) { S.kanal = d.istKanal || null; return ciz(); }
+  if (d.bagla) return dene(async () => { V = await istek("/api/bagla", { kanal: d.bagla }); ciz(); bildir("Tarayıcıda izin sayfası açılıyor."); baglantiBekle(); });
+  if (d.vsirala) { const n = +d.vsirala; S.vsira = S.vsira[0] === n ? [n, -S.vsira[1]] : [n, VTABLO[n][2] ? -1 : 1]; return ciz(); }
   if (d.sirala) { const n = +d.sirala; S.sira = S.sira[0] === n ? [n, -S.sira[1]] : [n, DOKUM[n][2] ? -1 : 1]; return ciz(); }
   if (d.makine) { S.gorunum = "liste"; S.ara = $("#ara").value = d.makine; ciz(); return scrollTo(0, 0); }
   if (d.is === "render-ekle") { $("#cekmece .renderler").insertAdjacentHTML("beforeend", renderSatiri()); return $("#cekmece .render:last-child input").focus(); }
@@ -491,9 +592,15 @@ document.addEventListener("click", e => {
   if (d.asama || d.is === "otomatik") { const o = ogeBul(acik); return void (async () => { await bosalt(); b.blur(); if (await kaydet(o, { asama: d.asama || "" })) cekmeceCiz(); })(); }
   const h = el.closest("[data-ac]"); if (h) cekmeceAc(adresOku(h));
 });
+function baglantiBekle() {
+  setTimeout(async () => { await yukle(); if (V && kanallar().some(k => V.kanallar[k.id].youtube.baglanti.bekliyor)) baglantiBekle(); }, 3000);
+}
+document.addEventListener("pointermove", e => { const g = e.target.closest?.(".egri .an"); if (g) { const r = g.getBoundingClientRect(); egriOku(Math.round((e.clientX - r.left) / r.width * (+g.max + 1)) - 1); } });
+document.addEventListener("input", e => { if (e.target.matches(".egri .an")) egriOku(+e.target.value); });
 document.addEventListener("toggle", e => { if (e.target.dataset?.grup) S.gruplar[e.target.dataset.grup] = e.target.open; }, true);
 document.addEventListener("change", e => {
   const el = e.target;
+  if ("egri" in el.dataset) { S.egri = el.value; S.an = 0; el.blur(); return ciz(); }
   if ("asamaSec" in el.dataset) { const o = ogeBul(adresOku(el)); kaydet(o, { asama: el.value }, `${o.baslik}: ${asamaBul(el.value).ad}`); }
   if (el.dataset.eslestir && el.value) {
     const yeni = el.value.startsWith("yeni:"), no = yeni ? el.value.slice(5) : el.value, y = V.kanallar[el.dataset.kanal].eslesmeyen.find(x => x.url === el.dataset.eslestir);

@@ -31,6 +31,7 @@ class PanelTesti(unittest.TestCase):
             (k / ad).write_text(ic, encoding="utf-8")
         panel.KISISEL = k / "kisisel"
         panel.AYAR, panel.DURUM, panel.ONBELLEK = (panel.KISISEL / x for x in ("ayar.json", "durumlar.json", "onbellek"))
+        panel.IZLENME, panel.youtube_api.EV = panel.KISISEL / "izlenme.json", k / "google"
         panel.json_yaz(panel.AYAR, {"kanallar": [{"id": "x", "ad": "Kanal", "renk": "#112233", "youtube": "@x", "tablo": str(k / "durum.md"),
                        "takvim": str(k / "takvim.md"), "senaryolar": [f"{k}/s/{{no}}-*.md"], "videolar": [f"{k}/v/bolum-{{no}}/**/*.mp4"], "haric": ["/eski/"]}]})
 
@@ -80,6 +81,75 @@ class PanelTesti(unittest.TestCase):
                 panel.oge_guncelle("x", "2", {"render": kotu})
         self.assertIsNone(panel.izlenme_artisi([[1000, 5]], 2000))
         self.assertEqual(panel.izlenme_artisi([[1000, 5], [90000, 9]], 90000), 4)
+
+    def test_yasinda(self):
+        s = 3600
+        g = [[20 * s, 10], [28 * s, 18]]
+        self.assertEqual(panel.yasinda(g, 0, 24), 14)
+        self.assertIsNone(panel.yasinda([[5 * s, 1], [40 * s, 9]], 0, 24))  # kayıtlar arası çok açık
+        self.assertIsNone(panel.yasinda(g[:1], 0, 24))
+        self.assertEqual(panel.izlenme_artisi([[9 * s, 7]], 10 * s, yayin=1 * s), 7)
+        self.assertIsNone(panel.izlenme_artisi([[1 * s, 5], [90 * s, 9]], 90 * s))  # eski kayıt 24 saate yakın değil
+
+    def test_youtube_izni(self):
+        api, vid = panel.youtube_api, "abcdefghijk"
+        kid = "UC" + "a" * 22
+        ayar = panel.ayar_oku()
+        ayar["kanallar"][0]["youtube"] = kid
+        panel.json_yaz(panel.AYAR, {"kanallar": ayar["kanallar"]})
+        panel.oge_guncelle("x", "2", {"youtube": "https://youtu.be/" + vid})
+        (self.kok / "istemci.json").write_text('{"installed": {"client_id": "c"}}')
+        api.istemci_sec(self.kok / "istemci.json")
+        api.gizli_yaz("jeton-x.json", {"yenile": "r"})
+        mod = {"izlenme": 40, "analitik": True, "dustu": False}
+
+        def video(no, gizlilik):
+            return {"id": no, "snippet": {"title": "T", "publishedAt": "2026-12-20T10:00:00Z"}, "status": {"privacyStatus": gizlilik},
+                    "statistics": {"viewCount": "50", "likeCount": "3"}, "contentDetails": {"duration": "PT6M18S"}}
+
+        def sahte(url, govde=None, erisim=None):
+            if url == api.JETON:
+                if mod["dustu"]:
+                    raise api.ApiHatasi("doldu", True)
+                return {"access_token": "e"}
+            self.assertEqual(erisim, "e")
+            if "/channels?" in url:
+                return {"items": [{"id": kid, "statistics": {"viewCount": "60", "subscriberCount": "9"}, "contentDetails": {"relatedPlaylists": {"uploads": "U"}}}]}
+            if "/playlistItems?" in url:
+                return {"items": [{"contentDetails": {"videoId": vid}}, {"contentDetails": {"videoId": "gizlivideo1"}}]}
+            if "/videos?" in url:
+                return {"items": [video(vid, "public"), video("gizlivideo1", "private")]}
+            if not mod["analitik"]:
+                raise api.ApiHatasi("kapalı")
+            ad = "elapsedVideoTimeRatio" if "elapsed" in url else "insightTrafficSourceType" if "insight" in url else ""
+            satir = {"elapsedVideoTimeRatio": [[1.0, 0.4], [0.01, 1.0]], "insightTrafficSourceType": [["SHORTS", 40]], "": [[mod["izlenme"], 60]]}[ad]
+            olcut = ["audienceWatchRatio"] if "elapsed" in url else ["views"] if ad else ["views", "averageViewPercentage"]
+            return {"columnHeaders": [{"name": x} for x in [ad, *olcut] if x], "rows": satir}
+        asil, sayfa = api.istek, panel.sayfadan_oku
+        self.addCleanup(lambda: (setattr(api, "istek", asil), setattr(panel, "sayfadan_oku", sayfa)))
+        api.istek = sahte
+        panel.sayfadan_oku = lambda *a: panel.akis_coz(AKIS)
+
+        def yenile():
+            panel.youtube_yenile(panel.ayar_oku())
+            k = panel.veri_topla()["kanallar"]["x"]
+            return k["youtube"], next(o for o in k["ogeler"] if o["no"] == "2")["canli"], k["eslesmeyen"]
+        yt, c, bos = yenile()
+        self.assertEqual((yt["bagli"], yt["sayilar"]["abone"], c["izlenme"], c["begeni"], c["yorum"], c["sure"], bos), (True, 9, 50, 3, None, 378, []))
+        self.assertEqual((c["analitik"]["egri"], c["analitik"]["kaynak"], c["analitik"]["ortYuzde"]), ([[0.01, 1.0], [1.0, 0.4]], [["SHORTS", 40]], 60))
+        onbellek = panel.json_oku(panel.ONBELLEK / "youtube.json", {})
+        onbellek["x"]["analitik"][vid]["zaman"] = 0
+        panel.json_yaz(panel.ONBELLEK / "youtube.json", onbellek)
+        mod["analitik"] = False
+        yt, c, _ = yenile()
+        self.assertEqual((yt["analitikHata"], c["izlenme"], len(c["analitik"]["egri"])), ("kapalı", 50, 2))
+        onbellek["x"]["analitik"][vid]["izlenme"] = 0
+        panel.json_yaz(panel.ONBELLEK / "youtube.json", onbellek)
+        self.assertIsNone(next(o for o in panel.veri_topla()["kanallar"]["x"]["ogeler"] if o["no"] == "2")["canli"]["analitik"])
+        mod["dustu"] = True
+        yt, c, _ = yenile()
+        self.assertEqual((yt["bagli"], yt["dustu"], c["izlenme"]), (False, True, 6))
+        self.assertEqual(set(panel.json_oku(panel.IZLENME, {})), {"api:" + vid, vid, "abone:x"})
 
     def test_ajan_komutlari(self):
         def calis(*arg):

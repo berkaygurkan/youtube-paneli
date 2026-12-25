@@ -36,10 +36,23 @@ Panel tarayıcıda `http://127.0.0.1:4870` adresinde açılır. Açılan siyah p
 
 Panel senaryolarına ve videolarına yazmaz. Panelde yaptığın değişiklik notlarındaki tabloya da geçmez.
 
-YouTube bilgisi herkese açık sayfalardan okunur. Gizli, liste dışı ve planlı videolar bu yüzden görünmez; onları elle "YouTube'da planlı" yap. YouTube sayfa düzenini değiştirirse bu bölüm bozulabilir, panelin kalanı çalışır.
+Kanal bağlı değilse YouTube bilgisi herkese açık sayfalardan okunur. Gizli, liste dışı ve planlı videolar bu yüzden görünmez; onları elle "YouTube'da planlı" yap. YouTube sayfa düzenini değiştirirse bu bölüm bozulabilir, panelin kalanı çalışır.
 
-## İstatistikler
-Süre, çözünürlük ve kare sayısı MP4/MOV dosyalarının kendisinden okunur. İzlenme YouTube'dan gelir; panel açıkken saatte bir not edilir, 24 saat dolunca günlük artış görünür.
+## YouTube istatistikleri
+**İzlenme** ekranı bağlantısız da çalışır ve herkese açık izlenmeleri gösterir. Kanalını bağlarsan abone, beğeni, yorum, izlenme süresi, trafik kaynağı ve film karelerinin altında izleyici eğrisi de gelir. Panel yalnız okuma izni ister; kanalında hiçbir şeyi değiştiremez.
+
+Bir kez yapılır:
+1. [Google Cloud](https://console.cloud.google.com) içinde bir proje aç. **YouTube Data API v3** ve **YouTube Analytics API**'yi etkinleştir.
+2. Google Auth Platform'da uygulamayı External olarak kur, kendi hesabını Test users'a ekle.
+3. Clients bölümünde **Desktop app** türünde istemci oluştur, JSON dosyasını indirip panel klasörünün dışında bir yere koy.
+4. Her kanal için `python3 panel.py bagla <kanal> --istemci <dosyanın yolu>` çalıştır; açılan sayfada o kanalı seç ve iki izin kutusunu da işaretle. Yol bir kez yazılır; sonraki kanalları İzlenme ekranındaki **Bağla** düğmesiyle de bağlayabilirsin.
+
+İstemci dosyasını ve `~/.config/youtube-paneli` klasörünü kimseyle paylaşma. Uygulama Google'da "Testing" durumundayken izin 7 günde bir düşer; panel haber verir, **Yeniden bağla** yeter. İzin düşükken izlenmeler herkese açık sayfadan okunur.
+
+YouTube eğriyi ve trafik kaynağını gecikmeli verir, izlenmesi az videolarda boş bırakır. İlk 24 saat ve ilk 7 gün değerleri panelin kendi saatlik kaydından gelir; panel uzun süre kapalıysa ölçülemez. Kapağa tıklama oranı bu API'lerde yok, YouTube Studio'dan bakılır.
+
+## Üretim istatistikleri
+Süre, çözünürlük ve kare sayısı MP4/MOV dosyalarının kendisinden okunur.
 
 Hangi makinede çizildiğini panel bilemez. Videoyu açıp **Üretim** bölümünden yaz ya da ajanın `render` komutuyla eklesin. Süre ve kredi isteğe bağlıdır, boş kalan değer tahmin edilmez.
 
@@ -49,6 +62,7 @@ python3 panel.py liste [kanal] [--json]
 python3 panel.py durum <kanal> <no> <aşama> --not "..." --youtube "..." --tarih "2026-12-27 22:00"
 python3 panel.py render <kanal> <no> --makine "..." --is 1080p --kare 672 --sure "22dk" --kredi 2.8
 python3 panel.py kanal <kimlik> --ad "..." --youtube @ad --senaryo "..." --video "..."
+python3 panel.py bagla <kanal> [--istemci <dosya>]
 python3 panel.py beceri-kur
 ```
 Windows'ta `python3` yerine `py -3`. Ayrıntı: [AGENTS.md](AGENTS.md).
