@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,23 @@ class PanelTesti(unittest.TestCase):
         for kotu in ({"asama": "yok"}, {"youtube": "https://ornek.com"}, {"tarih": "yarın"}, {"baska": 1}):
             with self.assertRaises(panel.Hata):
                 panel.oge_guncelle("x", "2", kotu)
+
+    def test_istatistik(self):
+        def kutu(ad, ic):
+            return struct.pack(">I4s", len(ic) + 8, ad) + ic
+        iz = kutu(b"tkhd", bytes(76) + struct.pack(">II", 1080 << 16, 1920 << 16)) + kutu(b"mdia", kutu(b"hdlr", bytes(8) + b"vide" + bytes(12))
+             + kutu(b"minf", kutu(b"stbl", kutu(b"stsz", struct.pack(">III", 0, 0, 672)))))
+        mvhd = kutu(b"mvhd", bytes(12) + struct.pack(">II", 1000, 28000) + bytes(80))
+        (self.kok / "v/bolum-2/a/film.mp4").write_bytes(kutu(b"ftyp", b"isom") + kutu(b"moov", mvhd + kutu(b"trak", iz)))
+        panel.oge_guncelle("x", "2", {"render": [{"makine": "A", "sure": panel.sure_coz("2sa 5dk"), "kare": "672", "kredi": ""}]})
+        o = self.ogeler()["2"]
+        self.assertEqual([o["videolar"][0][x] for x in ("sure", "en", "boy", "kare")], [28, 1080, 1920, 672])
+        self.assertEqual(o["render"], [{"makine": "A", "sure": 7500, "kare": 672}])
+        for kotu in ([{"makine": ""}], [{"makine": "A", "sure": "çok"}]):
+            with self.assertRaises(panel.Hata):
+                panel.oge_guncelle("x", "2", {"render": kotu})
+        self.assertIsNone(panel.izlenme_artisi([[1000, 5]], 2000))
+        self.assertEqual(panel.izlenme_artisi([[1000, 5], [90000, 9]], 90000), 4)
 
     def test_ajan_komutlari(self):
         def calis(*arg):

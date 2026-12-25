@@ -8,6 +8,7 @@ klasörlerini sadece okur; kendi yazdığı her şey kisisel/ klasöründedir.
   python3 panel.py liste [kanal]           durumları terminalde listeler
   python3 panel.py kanal <kimlik> --ad ..  kanal ekler
   python3 panel.py beceri-kur              ajan becerisini kurar
+  python3 panel.py render <kanal> <no> --makine ..   hangi makinede çizildiğini yazar
   python3 panel.py durum <kanal> <no> <aşama> [--not ..] [--youtube ..] [--tarih "2026-12-27 22:00"]
 """
 import argparse
@@ -19,6 +20,7 @@ import mimetypes
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -37,6 +39,7 @@ KISISEL = Path(os.environ.get("PANEL_KISISEL") or KOK / "kisisel")
 AYAR = KISISEL / "ayar.json"
 DURUM = KISISEL / "durumlar.json"
 ONBELLEK = KISISEL / "onbellek"
+IZLENME = KISISEL / "izlenme.json"
 VARSAYILAN = KOK / "varsayilan-ayar.json"
 
 KILIT = threading.RLock()
@@ -107,6 +110,59 @@ def dosya_kaydi(yol):
     kimlik = damga(yol)
     DOSYALAR[kimlik] = yol
     return {"id": kimlik, "ad": yol.name, "yol": str(yol), "boyut": st.st_size, "zaman": int(st.st_mtime)}
+
+
+# ---------- video bilgisi ----------
+
+BILGI = {}  # (yol, boyut, zaman) -> süre, en, boy, kare
+
+
+def mp4_oku(yol):
+    """MP4/MOV başlığından süre, boyut ve kare sayısını okur; ek program gerekmez."""
+    b = {}
+    with open(yol, "rb") as f:
+        def gez(bas, son, iz):
+            while bas + 8 <= son:
+                f.seek(bas)
+                n, tur = struct.unpack(">I4s", f.read(8))
+                ic = bas + 8
+                if n == 1:
+                    n, ic = struct.unpack(">Q", f.read(8))[0], bas + 16
+                n = n or son - bas
+                if n < ic - bas:
+                    return
+                if tur in (b"moov", b"trak", b"mdia", b"minf", b"stbl"):
+                    gez(ic, min(bas + n, son), {} if tur == b"trak" else iz)
+                elif tur == b"mvhd":
+                    v = f.read(32)
+                    olcek, sure = struct.unpack(">IQ", v[20:32]) if v[0] else struct.unpack(">II", v[12:20])
+                    b["sure"] = round(sure / olcek, 2) if olcek else 0
+                elif tur == b"tkhd":
+                    f.seek(bas + n - 8)
+                    iz["en"], iz["boy"] = (x >> 16 for x in struct.unpack(">II", f.read(8)))
+                elif tur == b"hdlr":
+                    iz["video"] = f.read(12)[8:12] == b"vide"
+                elif tur == b"stsz" and iz.get("video") and "kare" not in b:
+                    b.update(en=iz.get("en", 0), boy=iz.get("boy", 0), kare=struct.unpack(">I", f.read(12)[8:12])[0])
+                bas += n
+        gez(0, os.fstat(f.fileno()).st_size, {})
+    return b
+
+
+def video_bilgisi(yol):
+    yol = Path(yol)
+    st = yol.stat()
+    anahtar = (str(yol), st.st_size, st.st_mtime)
+    if anahtar not in BILGI:
+        try:
+            BILGI[anahtar] = mp4_oku(yol) if yol.suffix.lower() in (".mp4", ".m4v", ".mov") else {}
+        except (OSError, struct.error):
+            BILGI[anahtar] = {}
+    return BILGI[anahtar]
+
+
+def video_kaydi(yol):
+    return {**dosya_kaydi(yol), **video_bilgisi(yol)}
 
 
 # ---------- {no} kalıpları ----------
@@ -304,10 +360,12 @@ def video_sayfasi(vid, kanal_id):
     baslik = re.search(r'"title":("(?:[^"\\]|\\.)*")', s[d:])
     izlenme = re.search(r'"viewCount":"(\d+)"', s[d:])
     zaman = re.search(r'"publishDate":"([^"]+)"', s)
+    sure = re.search(r'"lengthSeconds":"(\d+)"', s[d:])
     if not baslik or not zaman:
         return None
     return {"id": vid, "baslik": json.loads(baslik[1]), "url": "https://youtu.be/" + vid,
-            "zaman": zaman[1], "izlenme": int(izlenme[1]) if izlenme else None}
+            "zaman": zaman[1], "izlenme": int(izlenme[1]) if izlenme else None,
+            "sure": int(sure[1]) if sure else None}
 
 
 def akisi_tamamla(videolar, kanal_id, bagli):
@@ -354,13 +412,57 @@ def youtube_yenile(ayar):
             videolar = akis_coz(indir("https://www.youtube.com/feeds/videos.xml?channel_id=" + kid))
             bagli = [video_kimligi(o.get("youtube")) for o in elle.get(k["id"], {}).values() if o.get("youtube")]
             videolar = akisi_tamamla(videolar, kid, bagli)
+            sureler = {v["id"]: v.get("sure") for v in eski.get("videolar", [])}
+            for v in [v for v in videolar if not v.get("sure")][:12]:  # akış süreyi vermiyor
+                try:
+                    v["sure"] = sureler.get(v["id"]) or (video_sayfasi(v["id"], kid) or {}).get("sure")
+                except (OSError, ValueError):
+                    pass
             sonuc[k["id"]] = {"adres": adres, "kanalId": kid, "videolar": videolar, "zaman": int(time.time()), "hata": ""}
         except Exception as e:  # ağ yoksa son bilinen liste kalır
             mesaj = str(e) if isinstance(e, Hata) else "YouTube'a ulaşılamadı; son bilinen liste gösteriliyor."
             sonuc[k["id"]] = {"adres": adres, "videolar": [], "zaman": 0, **eski, "hata": mesaj}
     with KILIT:
         json_yaz(ONBELLEK / "youtube.json", sonuc)
+        izlenme_kaydet(sonuc)
     return sonuc
+
+
+def izlenme_kaydet(sonuc, simdi=None):
+    """İzlenmeyi saatte en çok bir kez not eder; YouTube geçmişi herkese açık vermiyor."""
+    simdi = int(simdi or time.time())
+    gecmis = json_oku(IZLENME, {})
+    for k in sonuc.values():
+        for v in k["videolar"] if not k["hata"] else []:
+            if v.get("izlenme") is None:
+                continue
+            g = gecmis.setdefault(v["id"], [])
+            if not g or simdi - g[-1][0] >= 3000:
+                g.append([simdi, v["izlenme"]])
+    json_yaz(IZLENME, gecmis)
+
+
+def izlenme_artisi(gecmis, simdi=None):
+    """Son 24 saatteki artış; 24 saatlik kayıt yoksa None."""
+    simdi = simdi or time.time()
+    eski = [n for t, n in gecmis if t <= simdi - 86400]
+    return gecmis[-1][1] - eski[-1] if eski else None
+
+
+def youtube_kapagi(vid):
+    """Yayındaki videonun kapağını bir kez indirir; yalnız kendi kanalındaki videolar için."""
+    if vid not in {v["id"] for k in json_oku(ONBELLEK / "youtube.json", {}).values() for v in k["videolar"]}:
+        return None
+    hedef = ONBELLEK / "kareler" / f"yt-{vid}.jpg"
+    if not hedef.exists():
+        try:
+            with urllib.request.urlopen(f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg", timeout=15) as y:
+                veri = y.read(2_000_000)
+        except OSError:
+            return None
+        hedef.parent.mkdir(parents=True, exist_ok=True)
+        hedef.write_bytes(veri)
+    return hedef
 
 
 # ---------- tarama ve birleştirme ----------
@@ -372,7 +474,7 @@ def asama_tahmin(metin, kurallar):
     return None
 
 
-def kanal_tara(k, ayar, elle, yt):
+def kanal_tara(k, ayar, elle, yt, izlenme=None):
     asamalar = [a["id"] for a in ayar["asamalar"]]
     ogeler, uyarilar = {}, []
     genislik = 1
@@ -410,7 +512,7 @@ def kanal_tara(k, ayar, elle, yt):
     for kalip in k.get("videolar") or []:
         for no, yol in kalip_ara(kalip, haric):
             if no is not None and yol.suffix.lower() in VIDEO_UZANTI:
-                oge(no)["videolar"].append(dosya_kaydi(yol))
+                oge(no)["videolar"].append(video_kaydi(yol))
 
     if k.get("takvim"):
         metin = oku(k["takvim"])
@@ -424,7 +526,7 @@ def kanal_tara(k, ayar, elle, yt):
                 o["tarih"] = o["tarih"] or tarih
                 o["baslik"] = o["baslik"] or re.sub(r"^\d+\W*", "", sutun(satir, "konu", "bölüm", "video"))
 
-    yayin = {v["id"]: v for v in yt.get("videolar", [])}
+    yayin = {v["id"]: {**v, "artis": izlenme_artisi((izlenme or {}).get(v["id"], []))} for v in yt.get("videolar", [])}
     eslesen = set()
     for no in elle:
         oge(no)
@@ -433,7 +535,7 @@ def kanal_tara(k, ayar, elle, yt):
         for kalip in e.get("videolar") or []:
             for _, yol in kalip_ara(kalip):
                 if yol.suffix.lower() in VIDEO_UZANTI:
-                    o["videolar"].append(dosya_kaydi(yol))
+                    o["videolar"].append(video_kaydi(yol))
         o["videolar"] = sorted({v["id"]: v for v in o["videolar"]}.values(), key=lambda v: -v["zaman"])
         if no.isdigit():
             o["etiket"] = no.zfill(genislik)
@@ -455,7 +557,7 @@ def kanal_tara(k, ayar, elle, yt):
                  otomatikAsama=otomatik if otomatik in asamalar else asamalar[0],
                  baslik=e.get("baslik") or o["baslik"] or f"Video {no}", tarihElle=bool(e.get("tarih")),
                  tarih=e.get("tarih") or o["tarih"], youtube=e.get("youtube", ""), notu=e.get("not", ""),
-                 gecmis=e.get("gecmis", []), canli=canli)
+                 gecmis=e.get("gecmis", []), render=e.get("render", []), canli=canli)
     bos = [v for v in yt.get("videolar", []) if v["id"] not in eslesen]
     return {"ogeler": list(ogeler.values()), "uyarilar": uyarilar, "eslesmeyen": bos,
             "youtube": {"zaman": yt.get("zaman", 0), "hata": yt.get("hata", ""), "sayi": len(yayin)}}
@@ -468,16 +570,47 @@ def veri_topla():
             yt = json_oku(ONBELLEK / "youtube.json", {})
         except Hata:
             yt = {}
-        kanallar = {}
+        kanallar, izlenme = {}, json_oku(IZLENME, {})
         for k in ayar["kanallar"]:
             akis = yt.get(k["id"], {})
             if akis.get("adres") != (k.get("youtube") or "").strip():
                 akis = {}
-            kanallar[k["id"]] = kanal_tara(k, ayar, elle.get(k["id"], {}), akis)
+            kanallar[k["id"]] = kanal_tara(k, ayar, elle.get(k["id"], {}), akis, izlenme)
     return {"ayar": ayar, "kanallar": kanallar, "sistem": sys.platform, "kare": bool(shutil.which("ffmpeg"))}
 
 
-ALANLAR = {"asama", "baslik", "tarih", "youtube", "not", "videolar"}
+ALANLAR = {"asama", "baslik", "tarih", "youtube", "not", "videolar", "render"}
+
+
+def render_denetle(liste):
+    """[{makine, is, sure (saniye), kare, kredi, not}]; bilinmeyen değer yazılmaz."""
+    temiz = []
+    for r in liste:
+        if set(r) - {"makine", "is", "sure", "kare", "kredi", "not"} or not str(r.get("makine") or "").strip():
+            raise Hata("Çizim kaydında makine adı gerekli.")
+        t = {x: str(r[x]).strip() for x in ("makine", "is", "not") if str(r.get(x) or "").strip()}
+        for x in ("sure", "kare", "kredi"):
+            if r.get(x) not in (None, ""):
+                try:
+                    n = float(r[x])
+                except (TypeError, ValueError):
+                    n = -1
+                if not 0 < n < 1e10:
+                    raise Hata("Süre, kare ve kredi sıfırdan büyük sayı olmalı.")
+                t[x] = round(n, 2) if x == "kredi" else round(n)
+        temiz.append(t)
+    return temiz
+
+
+def sure_coz(metin):
+    """'1362', '22.7dk', '2sa 5dk' -> saniye"""
+    m = metin.lower().replace(",", ".").replace(" ", "")
+    if re.fullmatch(r"[\d.]+", m):
+        return float(m)
+    p = re.findall(r"([\d.]+)(sa|dk|sn)", m)
+    if not p or "".join(a + b for a, b in p) != m:
+        raise Hata("Süre '1362', '22.7dk' ya da '2sa 5dk' biçiminde olmalı.")
+    return sum(float(a) * {"sa": 3600, "dk": 60, "sn": 1}[b] for a, b in p)
 
 
 def oge_guncelle(kanal, no, alanlar):
@@ -501,6 +634,8 @@ def oge_guncelle(kanal, no, alanlar):
             except ValueError:
                 raise Hata("Tarih 2026-12-27 veya 2026-12-27 22:00 biçiminde olmalı.")
             alanlar["tarih"] = alanlar["tarih"].replace(" ", "T")
+        if "render" in alanlar:
+            alanlar["render"] = render_denetle(alanlar["render"] or [])
         hepsi = json_oku(DURUM, {})
         o = hepsi.setdefault(kanal, {}).setdefault(no, {})
         if "asama" in alanlar and alanlar["asama"] != o.get("asama"):
@@ -532,7 +667,7 @@ def kare_uret(yol):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         return None
-    hedef = ONBELLEK / "kareler" / f"{damga(yol)}-{int(yol.stat().st_mtime)}.jpg"
+    hedef = ONBELLEK / "kareler" / f"{damga(yol)}-{int(yol.stat().st_mtime)}-b.jpg"
     if hedef.exists():
         return hedef
     hedef.parent.mkdir(parents=True, exist_ok=True)
@@ -540,7 +675,7 @@ def kare_uret(yol):
         for an in ("6", "0"):
             try:
                 subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", an, "-i", str(yol), "-frames:v", "1",
-                                "-vf", "scale=360:-2", str(hedef)], timeout=40, stdin=subprocess.DEVNULL)
+                                "-vf", "scale=720:-2", str(hedef)], timeout=40, stdin=subprocess.DEVNULL)
             except subprocess.TimeoutExpired:
                 return None
             if hedef.exists():
@@ -586,6 +721,12 @@ class Istek(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/(dosya|kare|metin|gorsel)/(\w{14})", u.path)
             if m:
                 return self.dosya(m[1], DOSYALAR.get(m[2]), q)
+            m = re.fullmatch(r"/kapak/([\w-]{11})", u.path)
+            if m:
+                yol = youtube_kapagi(m[1])
+                if not yol:
+                    return self.json({"hata": "Görsel yok."}, 404)
+                return self.gonder(yol.read_bytes(), "image/jpeg", onbellek="max-age=3600")
             ad = "index.html" if u.path == "/" else u.path.lstrip("/")
             if ad in ("index.html", "app.js", "stil.css", "simge.svg"):
                 tur = {"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}[ad.rsplit(".")[-1]]
@@ -778,7 +919,7 @@ def beceri_kur(hedef):
 
 
 def liste_json(v, sec):
-    alanlar = ("no", "baslik", "asama", "asamaKaynagi", "tarih", "youtube", "notu", "senaryolar", "videolar", "canli")
+    alanlar = ("no", "baslik", "asama", "asamaKaynagi", "tarih", "youtube", "notu", "senaryolar", "videolar", "canli", "render")
     return {"asamalar": [{"id": a["id"], "ad": a["ad"]} for a in v["ayar"]["asamalar"]],
             "kanallar": [{"id": k["id"], "ad": k["ad"], "uyarilar": v["kanallar"][k["id"]]["uyarilar"],
                           "ogeler": [{x: [d["yol"] for d in o[x]] if x in ("senaryolar", "videolar") else o[x] for x in alanlar}
@@ -805,6 +946,16 @@ def ana():
     d.add_argument("--youtube")
     d.add_argument("--tarih")
     d.add_argument("--baslik")
+    r = alt.add_parser("render", help="videonun hangi makinede çizildiğini yaz")
+    r.add_argument("kanal")
+    r.add_argument("no")
+    r.add_argument("--makine", required=True)
+    r.add_argument("--is", dest="isi", default="", help="hangi sürüm ya da parça; aynı makine ve iş yeniden yazılırsa kayıt güncellenir")
+    r.add_argument("--sure", help="saniye ya da 2sa 5dk")
+    r.add_argument("--kare")
+    r.add_argument("--kredi")
+    r.add_argument("--not", dest="notu")
+    r.add_argument("--sil", action="store_true", help="bu makine ve iş kaydını sil")
     k = alt.add_parser("kanal", help="kanal ekle ya da değiştir")
     k.add_argument("kimlik")
     for ad in ("ad", "renk", "youtube", "saat", "tablo", "takvim"):
@@ -828,6 +979,16 @@ def ana():
             kid = kanal_bul(ayar_oku(), a.kanal)
             oge_guncelle(kid, a.no, {x: y for x, y in alanlar.items() if y is not None})
             print(f"Kaydedildi: {kid} {a.no} -> {a.asama}")
+        elif a.komut == "render":
+            kid = kanal_bul(ayar_oku(), a.kanal)
+            no = str(int(a.no)) if re.fullmatch(r"[0-9]+", a.no) else a.no
+            eski = json_oku(DURUM, {}).get(kid, {}).get(no, {}).get("render", [])
+            yeni = [x for x in eski if (x["makine"], x.get("is", "")) != (a.makine, a.isi)]
+            if not a.sil:
+                yeni.append({"makine": a.makine, "is": a.isi, "sure": sure_coz(a.sure) if a.sure else None,
+                             "kare": a.kare, "kredi": a.kredi, "not": a.notu})
+            oge_guncelle(kid, no, {"render": yeni})
+            print(f"Kaydedildi: {kid} {no}, {len(yeni)} çizim kaydı")
         elif a.komut == "kanal":
             kanal_kaydet(a)
         elif a.komut == "beceri-kur":

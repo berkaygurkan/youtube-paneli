@@ -8,17 +8,14 @@
 <link rel="stylesheet" href="stil.css">
 </head>
 <body>
-<header class="ust">
+<header class="ust"><div>
   <h1 id="ad">YouTube paneli</h1>
   <div class="secici" id="gorunumler" role="group" aria-label="Görünüm">
-    <button data-gorunum="liste">Liste</button><button data-gorunum="pano">Pano</button><button data-gorunum="takvim">Takvim</button>
+    <button data-gorunum="ozet">Genel bakış</button><button data-gorunum="liste">Liste</button><button data-gorunum="pano">Pano</button><button data-gorunum="takvim">Takvim</button><button data-gorunum="istatistik">İstatistik</button>
   </div>
-  <input id="ara" type="search" placeholder="Video, numara ya da not ara" aria-label="Ara">
-  <button id="bekleyen" class="dugme" aria-pressed="false"></button>
-  <span class="bosluk"></span>
-  <button id="yenile" class="dugme"></button>
+  <input id="ara" type="search" placeholder="Video ara" aria-label="Ara">
   <button id="ayarlar" class="dugme">Ayarlar</button>
-</header>
+</div></header>
 <main id="ana" aria-live="off"><p class="bos">Yükleniyor…</p></main>
 <aside id="cekmece" hidden aria-label="Video ayrıntısı"></aside>
 <dialog id="pencere"></dialog>

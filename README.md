@@ -38,10 +38,16 @@ Panel senaryolarına ve videolarına yazmaz. Panelde yaptığın değişiklik no
 
 YouTube bilgisi herkese açık sayfalardan okunur. Gizli, liste dışı ve planlı videolar bu yüzden görünmez; onları elle "YouTube'da planlı" yap. YouTube sayfa düzenini değiştirirse bu bölüm bozulabilir, panelin kalanı çalışır.
 
+## İstatistikler
+Süre, çözünürlük ve kare sayısı MP4/MOV dosyalarının kendisinden okunur. İzlenme YouTube'dan gelir; panel açıkken saatte bir not edilir, 24 saat dolunca günlük artış görünür.
+
+Hangi makinede çizildiğini panel bilemez. Videoyu açıp **Üretim** bölümünden yaz ya da ajanın `render` komutuyla eklesin. Süre ve kredi isteğe bağlıdır, boş kalan değer tahmin edilmez.
+
 ## Komutlar
 ```
 python3 panel.py liste [kanal] [--json]
 python3 panel.py durum <kanal> <no> <aşama> --not "..." --youtube "..." --tarih "2026-12-27 22:00"
+python3 panel.py render <kanal> <no> --makine "..." --is 1080p --kare 672 --sure "22dk" --kredi 2.8
 python3 panel.py kanal <kimlik> --ad "..." --youtube @ad --senaryo "..." --video "..."
 python3 panel.py beceri-kur
 ```

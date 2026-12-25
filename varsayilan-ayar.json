@@ -3,8 +3,9 @@
   "gorunum": {
     "tema": "sistem",
     "yogunluk": "rahat",
-    "gorunum": "liste",
+    "gorunum": "ozet",
     "grup": "asama",
+    "masa": true,
     "surec": true,
     "gunler": true,
     "kapak": true,
