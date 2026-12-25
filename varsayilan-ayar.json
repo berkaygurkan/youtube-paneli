@@ -1,0 +1,35 @@
+{
+  "ad": "YouTube paneli",
+  "gorunum": {
+    "tema": "sistem",
+    "yogunluk": "rahat",
+    "gorunum": "liste",
+    "grup": "asama",
+    "surec": true,
+    "gunler": true,
+    "kapak": true,
+    "youtubeOtomatik": true
+  },
+  "asamalar": [
+    { "id": "fikir", "ad": "Fikir", "renk": "#8a96a3" },
+    { "id": "senaryo", "ad": "Senaryo taslağı", "renk": "#647b95" },
+    { "id": "onayli", "ad": "Metin onaylı", "renk": "#2f77b5" },
+    { "id": "uretim", "ad": "Üretimde", "renk": "#7a5bb5" },
+    { "id": "inceleme", "ad": "İzleme bekliyor", "renk": "#c98200", "bekler": true },
+    { "id": "hazir", "ad": "Yüklemeye hazır", "renk": "#2b8a57", "bekler": true },
+    { "id": "planli", "ad": "YouTube'da planlı", "renk": "#16808f" },
+    { "id": "yayinda", "ad": "Yayında", "renk": "#d3222f" },
+    { "id": "iptal", "ad": "İptal", "renk": "#9aa3ab", "kapali": true }
+  ],
+  "durumKurallari": [
+    ["iptal|atlandı|cancel", "iptal"],
+    ["yayında|published", "yayinda"],
+    ["planlandı|scheduled", "planli"],
+    ["yüklemeye hazır|ready", "hazir"],
+    ["film|izleme|review", "inceleme"],
+    ["onaylı|onayladı|onaylandı|approved", "onayli"],
+    ["taslak|draft", "senaryo"],
+    ["bekliyor|fikir|idea", "fikir"]
+  ],
+  "kanallar": []
+}

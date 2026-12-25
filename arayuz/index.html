@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YouTube paneli</title>
+<link rel="icon" href="simge.svg">
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<header class="ust">
+  <h1 id="ad">YouTube paneli</h1>
+  <div class="secici" id="gorunumler" role="group" aria-label="Görünüm">
+    <button data-gorunum="liste">Liste</button><button data-gorunum="pano">Pano</button><button data-gorunum="takvim">Takvim</button>
+  </div>
+  <input id="ara" type="search" placeholder="Video, numara ya da not ara" aria-label="Ara">
+  <button id="bekleyen" class="dugme" aria-pressed="false"></button>
+  <span class="bosluk"></span>
+  <button id="yenile" class="dugme"></button>
+  <button id="ayarlar" class="dugme">Ayarlar</button>
+</header>
+<main id="ana" aria-live="off"><p class="bos">Yükleniyor…</p></main>
+<aside id="cekmece" hidden aria-label="Video ayrıntısı"></aside>
+<dialog id="pencere"></dialog>
+<div id="bildirim" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
