@@ -58,4 +58,8 @@ Ayarların ve durumların `kisisel/` klasöründe durur ve `.gitignore` ile depo
 
 Test: `python3 -m unittest test_panel`
 
+## Mac uygulaması
+
+`sh mac/kur.sh` paneli kendi penceresi ve simgesi olan bir uygulama olarak `~/Applications` içine kurar. Xcode komut satırı araçları gerekir (`xcode-select --install`). Panel klasörünü taşırsan komutu yeniden çalıştır.
+
 Lisans: [MIT](LICENSE)
